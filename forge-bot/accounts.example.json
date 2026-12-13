@@ -1,0 +1,19 @@
+{
+  "_huong_dan": "Copy file nay thanh forge-bot/accounts.json (da duoc .gitignore chan) va dien thong tin tai khoan Garena that. KHONG commit accounts.json len Git.",
+  "accounts": [
+    {
+      "label": "acc1",
+      "name": "Account1DisplayName",
+      "garena_id": "YOUR_GARENA_ID_OR_EMAIL_1",
+      "password": "YOUR_GARENA_PASSWORD_1",
+      "enabled": true
+    },
+    {
+      "label": "acc2",
+      "name": "Account2DisplayName",
+      "garena_id": "YOUR_GARENA_ID_OR_EMAIL_2",
+      "password": "YOUR_GARENA_PASSWORD_2",
+      "enabled": true
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+# Copy this file to `fbot-bridge/local.properties` (gitignored)
+# Point `sdk.dir` to your local Android SDK directory (use forward slashes on Windows)
+sdk.dir=C:/Users/YOUR_USER/AppData/Local/Android/Sdk

@@ -1,0 +1,34 @@
+[
+  {
+    "path": "app\\build.gradle.kts",
+    "sha256": "9447E2A0292CDE604941526FB37DCD4FDCAD8F18691C5BC8539E49CA4DA0C11D"
+  },
+  {
+    "path": "app\\src\\main\\java\\vn\\dfscanskin\\app\\data\\auth\\OAuthModels.kt",
+    "sha256": "BF33FE43E60BA862C9C425BF2B2E66BAF666CD085ADB67286E2CBDE7C54C4E5E"
+  },
+  {
+    "path": "app\\src\\main\\java\\vn\\dfscanskin\\app\\data\\auth\\ChatGptAuthRepository.kt",
+    "sha256": "F8025A5FF95673B1328E5C1D068F814088C6A2584A27D2B9CE5A039B405B8737"
+  },
+  {
+    "path": "app\\src\\main\\java\\vn\\dfscanskin\\app\\composition\\AuthProbeState.kt",
+    "sha256": "FCCA7D14027C42BCC5B9F7DA0C6399DE017A94E4E1172C125706421B97289B7A"
+  },
+  {
+    "path": "app\\src\\main\\java\\vn\\dfscanskin\\app\\MainActivity.kt",
+    "sha256": "416B69E7D75445B576F7E1C213CBC532262B2BF195DA49F5A5A02AE35839BAF7"
+  },
+  {
+    "path": "app\\src\\main\\java\\vn\\dfscanskin\\app\\platform\\auth\\LoopbackCallbackListener.kt",
+    "sha256": "063BB2B707D0EA2072DB7E4DA80FEE2ECEAFC2D300652F02E830D8E801AFF154"
+  },
+  {
+    "path": "app\\src\\test\\java\\vn\\dfscanskin\\app\\composition\\AuthProbeStateTest.kt",
+    "sha256": "6F046743E882228DE6BB4B4D57E0CE31C41D4D54E8E2C7DEBFAAEC04265D3E21"
+  },
+  {
+    "path": "app\\src\\test\\java\\vn\\dfscanskin\\app\\platform\\auth\\LoopbackCallbackListenerTest.kt",
+    "sha256": "66EE84BF256B35625D841C0D48A514F15E8F1844832DC2B4503334F565C97716"
+  }
+]

@@ -1,0 +1,26 @@
+Synthetic fixture only: no production credential or key data.
+
+Android 9 / SDK28, existing BlueStacks Pie64:
+failed_stage=cipher_decrypt_reconstructed
+failure_classes=InvalidKeyException,KeyStoreException
+synthetic_failure_details=Keystore operation failed | Incompatible purpose
+synthetic_key_purposes=1
+storage_test=FAIL
+INSTRUMENTATION_CODE=0
+
+Android 11 / SDK30, new BlueStacks Rvc64, final runner with storage preflight:
+synthetic_key_purposes=3
+storage_test=PASS
+INSTRUMENTATION_CODE=-1
+
+Final installed app:
+versionName=0.3.7
+versionCode=11
+ADB endpoint=127.0.0.1:5556
+Startup UI: account disconnected, connect button present, no storage error.
+
+JVM regression suite:
+tests=113
+failures=0
+errors=0
+skipped=0

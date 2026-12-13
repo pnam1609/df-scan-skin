@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="vn.dfscanskin.app.data.auth.OpenAiIdTokenVerifierTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-10-27T17:24:33.712Z" hostname="LUCIFER" time="0.374">
+  <properties/>
+  <testcase name="validatesSignedIdentityClaims" classname="vn.dfscanskin.app.data.auth.OpenAiIdTokenVerifierTest" time="0.242"/>
+  <testcase name="rejectsTamperedSignatureAndWrongNonceIssuerAudienceOrExpiry" classname="vn.dfscanskin.app.data.auth.OpenAiIdTokenVerifierTest" time="0.063"/>
+  <testcase name="acceptsMultipleAudiencesOnlyWithMatchingAuthorizedParty" classname="vn.dfscanskin.app.data.auth.OpenAiIdTokenVerifierTest" time="0.069"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

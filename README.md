@@ -1,0 +1,248 @@
+# DFScanSkin (`fbot-bridge`)
+
+Autonomous Android automation app for **Garena Delta Force** (`com.garena.game.df`):
+- **Black Site Multi-Account Crafting:** wakes on exact per-account / per-facility timers, groups nearby furnaces (`groupWindow`, default 15 min), collects finished crafts, performs Quick Refill when materials are missing, produces the **top pinned blueprint**, reads real timers via on-device OCR, reuses sessions by UID matching, and stops the game between cycles.
+- **Optional Armor Auto-Sell:** sorts Main Stash before collecting armor, matches the newly collected icon, verifies the preview, and lists 1 unit on Auction (`auto_sell=on|off`).
+- **Optional Skin Market Scanner & Telegram Alerts:** scans configured Tier V & Tier IV skins on a single designated account (`skin_account`), checks thresholds in `skin_limits.json`, sends Telegram alerts + a 21:00 daily report (both share the `skin_on` / `skin_off` switch).
+
+> **Note on repository layout:**
+> - `fbot-bridge/` — **Production standalone Android app** (`com.dfscan.fbotbridge`). Runs on the phone without a PC once configured.
+> - `forge-bot/` — PC CLI (`bridge_cli.py`) and vision test scripts used only for setup, sync, and debugging over ADB.
+> - `scripts/` — PowerShell helpers (`Sync-Accounts.ps1`, `Sync-SkinLimits.ps1`, `use-toolchain.ps1`).
+> - `skin_limits.json` — Skin alert & daily-report price thresholds (bundled into APK assets and hot-syncable via ADB).
+> - `app/` — Archived v0.3 prototype (GPT-5.6 / MediaProjection spike); **not** used by `fbot-bridge`.
+
+---
+
+## AI Agent Onboarding Protocol (Read This First)
+
+If you are an **AI coding agent** asked to set up and start this app for a user on a new machine/phone:
+
+### Security Rules
+- **NEVER** commit, echo, or log passwords, Garena IDs, Telegram tokens, or `shared_prefs/fbot_accounts.xml` raw secrets.
+- Real private files are gitignored: `.env`, `forge-bot/accounts.json`, `fbot-bridge/local.properties`. Always start from their `*.example*` templates.
+
+### Required Inputs to Collect Before Running
+Check if `.env` and `forge-bot/accounts.json` already exist. If missing, ask the user for:
+
+| Input | Where it goes | Example / Notes |
+| --- | --- | --- |
+| Android device serial | `.env` → `ADB_SERIAL` | Run `adb devices` (e.g. `abc12345`) |
+| Local bridge forward port | `.env` → `FBOT_PORT` | `64749` (forwarded to device port `61083`) |
+| JDK 17 & Android SDK paths | `.env` & `fbot-bridge/local.properties` | `sdk.dir=C:/Users/<user>/AppData/Local/Android/Sdk` |
+| Garena accounts list | `forge-bot/accounts.json` | `label` (unique, no `\|`), `name`, `garena_id`, `password`, `enabled` |
+| Feature switches | `.env` / bridge CLI | `AUTOMATION_ENABLED`, `AUTO_SELL_ARMOR` (`on`/`off`), `SKIN_SCAN_ENABLED` (`on`/`off`), `SKIN_ACCOUNT` (e.g. `acc2`) |
+| Telegram credentials *(optional)* | `.env` / `tg_set` | `TG_BOT_TOKEN`, `TG_CHAT_ID` (for alerts & Accessibility-killed warnings) |
+
+### Execution Order for Agent
+1. Verify device via `adb devices` and resolution (`adb -s <SERIAL> shell wm size` → must be `1080x2400` / `2400x1080`).
+2. Ensure `fbot-bridge/local.properties` points to Android SDK, then build `:app:assembleDebug` under `fbot-bridge/`.
+3. Install APK (`adb -s <SERIAL> install -r -t fbot-bridge/app/build/outputs/apk/debug/app-debug.apk`).
+4. Restore MIUI / Android appops (`SYSTEM_ALERT_WINDOW` and MIUI `10021`), and prompt the user to enable **Accessibility → Fbot Bridge** + **Exact Alarm** on the phone (and lock app in Recents on MIUI).
+5. Forward TCP port (`adb -s <SERIAL> forward tcp:<FBOT_PORT> tcp:61083`) and assert `bridge_cli.py ping` returns `"service": true`.
+6. Sync `forge-bot/accounts.json`, `skin_limits.json`, Telegram credentials (if provided), and feature switches (`skin_account`, `skin_on`/`skin_off`, `auto_sell`, `schedule`).
+7. Verify `bridge_cli.py plan` and `bridge_cli.py fstatus`, then run an initial pass (`bridge_cli.py run_all force=false`) only after confirming the user pinned their blueprints in Black Site.
+
+---
+
+## 1. Prerequisites & Device Requirements
+
+### PC (for build & initial setup only)
+- **JDK 17** (`JAVA_HOME`)
+- **Android SDK** with Compile SDK **36** and `platform-tools` (`adb`)
+- **Python 3.10+** (standard library is enough for `forge-bot/bridge_cli.py`; `forge-bot/requirements.txt` is only needed for offline vision scripts)
+- Windows PowerShell (for `scripts/*.ps1`; on macOS/Linux you can call `gradlew`, `adb`, and `bridge_cli.py` directly)
+
+### Android Phone
+- **Screen resolution:** **2400×1080** (landscape). Coordinates and template anchors in `fbot-bridge/app/src/main/assets/` are calibrated for 2400×1080.
+- **Android version:** **Android 11–13 (API 30–33)** recommended (`takeScreenshot` requires API 30+; `killBackgroundProcesses` for clean game exit is restricted on Android 14+).
+- **Game installed:** Garena Delta Force (`com.garena.game.df`).
+- **Phone settings:**
+  - USB Debugging enabled during setup.
+  - Disable PIN/pattern screen lock (use None or Swipe) while automation runs so wake alarms can unlock the display.
+  - Keep plugged in / battery optimization set to **Unrestricted** for `Fbot Bridge`.
+
+---
+
+## 2. Create Local Private Config Files
+
+Copy the checked-in template files (their targets are already in `.gitignore`):
+
+```powershell
+Copy-Item .env.example .env
+Copy-Item forge-bot\accounts.example.json forge-bot\accounts.json
+Copy-Item fbot-bridge\local.properties.example fbot-bridge\local.properties
+```
+
+Then edit each private file:
+
+1. **`forge-bot/accounts.json`** — add 1 or more Garena accounts:
+   - `label`: short unique key without `|` (e.g. `acc1`, `acc2`). Used internally for timers and `skin_account`.
+   - `name`: display name shown in the app UI and schedule plan.
+   - `garena_id` & `password`: Garena login credentials.
+   - `enabled`: `true` to include in automation, `false` to pause without deleting.
+2. **`fbot-bridge/local.properties`** — set `sdk.dir` to your Android SDK path (use forward slashes on Windows).
+3. **`.env`** — fill in `ADB_SERIAL` (from `adb devices`), `FBOT_PORT`, feature flags, and optional Telegram credentials.
+
+---
+
+## 3. Build the Android App (`fbot-bridge`)
+
+If you use a local `.devtools/` toolchain directory:
+```powershell
+. .\scripts\use-toolchain.ps1
+.\gradlew.bat -p fbot-bridge :app:assembleDebug --console=plain
+```
+
+If you use system-installed JDK 17 + Android SDK (`JAVA_HOME` and `ANDROID_HOME` set, plus `fbot-bridge/local.properties`):
+```powershell
+.\gradlew.bat -p fbot-bridge :app:assembleDebug --console=plain
+```
+
+Output APK: `fbot-bridge/app/build/outputs/apk/debug/app-debug.apk`.
+
+---
+
+## 4. Install APK & Grant Required Permissions
+
+Replace `<SERIAL>` with your phone's ADB serial (e.g. from `adb devices`):
+
+```powershell
+adb -s <SERIAL> install -r -t fbot-bridge\app\build\outputs\apk\debug\app-debug.apk
+```
+
+### Grant background/overlay permissions via ADB
+> **MIUI / HyperOS warning:** MIUI resets op `10021` ("Start in background") on **every APK reinstall**. Re-run these two commands after every install/update:
+
+```powershell
+adb -s <SERIAL> shell cmd appops set com.dfscan.fbotbridge SYSTEM_ALERT_WINDOW allow
+adb -s <SERIAL> shell cmd appops set com.dfscan.fbotbridge 10021 allow
+```
+
+### One-time manual steps on the phone
+1. Open **Fbot Bridge** (`adb -s <SERIAL> shell am start -n com.dfscan.fbotbridge/.MainActivity`).
+2. Tap **1. Bật Accessibility (bắt buộc)** → enable **Fbot Bridge** in Android Accessibility Settings.
+3. Tap **2. Cho phép hiển thị trên ứng dụng khác** → allow overlay.
+4. Tap **3. Cho phép Báo thức & lời nhắc (exact alarm)** → allow exact alarms (Android 12+).
+5. **On Xiaomi / MIUI (critical):**
+   - Set **Battery saver → No restrictions** and enable **Autostart** for `Fbot Bridge`.
+   - Open **Recents (Recent apps)** → long-press **Fbot Bridge** → tap the **Lock icon 🔒** so MIUI `SwipeUpClean` cannot kill the AccessibilityService.
+
+---
+
+## 5. Connect Bridge & Sync Configuration
+
+Forward the loopback bridge port (`61083` on device → `$env:FBOT_PORT` on PC) and verify the AccessibilityService is live:
+
+```powershell
+$SERIAL = "<SERIAL>"
+$env:FBOT_PORT = "64749"
+
+adb -s $SERIAL forward tcp:$env:FBOT_PORT tcp:61083
+python forge-bot\bridge_cli.py ping
+# Expected: { "id": 1, "ok": true, "service": true, "pkg": "com.dfscan.fbotbridge" }
+```
+
+### Sync accounts & price limits
+```powershell
+# 1. Sync Garena accounts from forge-bot/accounts.json to the phone
+#    (Sync-Accounts.ps1 forwards local port 61083 -> device port 61083 by default)
+.\scripts\Sync-Accounts.ps1 -Serial $SERIAL -AdbPath (Get-Command adb).Source
+#    If Windows excludes port 61083 locally, use Python via $env:FBOT_PORT instead:
+#    python -c "import json,sys; sys.path.insert(0,'forge-bot'); from bridge_cli import call; print(call('set_accounts', accounts=json.load(open('forge-bot/accounts.json',encoding='utf-8-sig'))['accounts']))"
+
+# 2. Validate and sync skin_limits.json (optional if skin scan is off)
+.\scripts\Sync-SkinLimits.ps1 -ValidateOnly
+.\scripts\Sync-SkinLimits.ps1 -Serial $SERIAL
+```
+
+### Configure Telegram & feature switches via Bridge CLI
+```powershell
+# Optional: configure Telegram bot + test message
+python forge-bot\bridge_cli.py tg_set token=<TG_BOT_TOKEN> chat=<TG_CHAT_ID>
+python forge-bot\bridge_cli.py tg_test
+
+# Designate which account label runs skin scans
+python forge-bot\bridge_cli.py skin_account label=acc2
+
+# Turn skin market scan (+ 21:00 daily report) on or off
+python forge-bot\bridge_cli.py skin_off
+# or: python forge-bot\bridge_cli.py skin_on
+
+# Turn automatic Auction listing of freshly crafted armor on or off (default: off / dry-run)
+python forge-bot\bridge_cli.py auto_sell value=off
+# or: python forge-bot\bridge_cli.py auto_sell value=on
+
+# Enable automatic wake schedule and inspect planned timers
+python forge-bot\bridge_cli.py schedule
+python forge-bot\bridge_cli.py plan
+```
+
+---
+
+## 6. In-Game Preparation & First Start
+
+1. Log into each enabled Garena account once in Delta Force, open **Black Site**, and **pin (⇈) the item you want to craft to the top of the blueprint list** in each of the 4 facilities (`Cyber Warfare`, `Workbench`, `Pharmacy`, `Armor Bench`). The bot always selects the top pinned blueprint.
+2. Start the first pass either from the phone UI (**▶ CHẠY NGAY** then **⏰ BẬT TỰ ĐỘNG**) or from PC:
+   ```powershell
+   python forge-bot\bridge_cli.py run_all force=false
+   ```
+3. Monitor status:
+   ```powershell
+   python forge-bot\bridge_cli.py fstatus
+   ```
+4. Once running smoothly, you can disconnect the USB cable — the app operates standalone on the phone. Logs are stored on-device under `/sdcard/Android/data/com.dfscan.fbotbridge/files/craft_events/YYYY-MM-DD.jsonl` (84-day retention).
+
+---
+
+## 7. Common Bridge CLI Commands (`forge-bot/bridge_cli.py`)
+
+Always ensure `adb -s <SERIAL> forward tcp:$env:FBOT_PORT tcp:61083` is active first.
+
+| Command | Purpose |
+| --- | --- |
+| `ping` | Verify `BridgeService` is bound and listening (`"service": true`) |
+| `fstatus` | Check if a flow is currently running + recent in-memory log tail |
+| `plan` | Show per-account furnace timers and next scheduled wake |
+| `run_all force=false` | Run due facilities across all enabled accounts (same as alarm wake) |
+| `run_all force=true` | Inspect all 4 facilities on all enabled accounts |
+| `stop_run` | Stop an active automation flow |
+| `schedule` / `alarm_off` | Enable/re-arm or disable automatic wake alarms |
+| `auto_sell value=on\|off` | Enable real Auction listing or dry-run for armor |
+| `skin_on` / `skin_off` | Toggle automatic skin scanning AND 21:00 daily Telegram report together |
+| `skin_account label=acc2` | Set or query which account performs skin scans |
+| `tg_set token=... chat=...` | Save Telegram bot token & chat ID in app-private prefs |
+| `tg_test` | Send a test message to Telegram |
+| `game_close` | Return to lobby/HOME and stop the background game process |
+
+---
+
+## 8. Price Thresholds (`skin_limits.json`)
+
+- Rules use a strict **`<` (less-than)** comparison (`price < limit`). To alert on prices `≤ 250`, set the threshold to `251`.
+- After editing `skin_limits.json`, validate and push without rebuilding the APK:
+  ```powershell
+  .\scripts\Sync-SkinLimits.ps1 -ValidateOnly
+  .\scripts\Sync-SkinLimits.ps1 -Serial <SERIAL>
+  ```
+- Daily Telegram reports (21:00 local time) share the `skin_on` / `skin_off` toggle.
+
+---
+
+## 9. Troubleshooting
+
+- **Game does not open / `wake: service OFF` notification or Telegram alert:**
+  - MIUI killed `BridgeService` (often via `SwipeUpClean` when clearing Recents), leaving it in Android `Crashed services`.
+  - Fix: toggle **Accessibility → Fbot Bridge** OFF then ON (or reinstall APK), lock **Fbot Bridge** in MIUI Recents 🔒, and verify `adb -s <SERIAL> shell dumpsys accessibility` shows `Bound services: {Fbot Bridge}` and `Crashed services: {}`.
+- **Game does not launch from background after an APK update:**
+  - MIUI resets op `10021` on install. Re-run `adb -s <SERIAL> shell cmd appops set com.dfscan.fbotbridge 10021 allow`.
+- **`ConnectionRefusedError` on `bridge_cli.py`:**
+  - Re-run `adb -s <SERIAL> forward tcp:$env:FBOT_PORT tcp:61083`. On Windows, ports like `62083` can fall inside Hyper-V excluded port ranges — pick another local port such as `64749` via `$env:FBOT_PORT`.
+- **Armor fails to collect (`no_obtained_armor`):**
+  - Usually means the account's Stash has no free 3×4 space to receive the crafted armor. Clear stash space; the bot backs off 45 minutes and retries automatically.
+
+---
+
+## Legacy Prototype (`app/`)
+
+The root Gradle module (`app/`) is an archived earlier prototype (`0.3.1`, ChatGPT OAuth + MediaProjection capture test). It is kept for reference only and is not required to build or run `fbot-bridge/`.

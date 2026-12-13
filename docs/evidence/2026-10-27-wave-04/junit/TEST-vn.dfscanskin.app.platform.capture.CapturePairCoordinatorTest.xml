@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="vn.dfscanskin.app.platform.capture.CapturePairCoordinatorTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-10-27T15:38:00.182Z" hostname="LUCIFER" time="0.001">
+  <properties/>
+  <testcase name="ownerExitAfterFirstSaveRejectsTheOtherCommitAndPreservesStoppedState" classname="vn.dfscanskin.app.platform.capture.CapturePairCoordinatorTest" time="0.001"/>
+  <testcase name="onlyTheSecondSuccessfulCommitCompletesThePair" classname="vn.dfscanskin.app.platform.capture.CapturePairCoordinatorTest" time="0.0"/>
+  <testcase name="extraImageWhileBothRealAcquisitionsAreCommittingIsDiscardedWithoutStoppingPair" classname="vn.dfscanskin.app.platform.capture.CapturePairCoordinatorTest" time="0.0"/>
+  <testcase name="timeoutWhileBothFramesAreAcquiredButCommitsAreSlowRejectsLateCommit" classname="vn.dfscanskin.app.platform.capture.CapturePairCoordinatorTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

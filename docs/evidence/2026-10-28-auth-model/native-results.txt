@@ -1,0 +1,32 @@
+BlueStacks Android11/API30.
+OAuth success, app 0.3.8/code12:
+00:42:25.430 listener_started
+00:42:25.459 browser_opened
+00:42:51.502 callback_received
+00:42:53.896 token_exchange_completed
+00:42:54.216 identity_verified
+00:42:54.232 credential_commit_completed
+00:42:54.234 active_profile_index_write_completed
+00:42:54.239 credential_readback_completed
+User confirmed verified identity.
+
+Independent force-stop/restart:
+processChanged=true
+verifiedIdentity=true
+planPermission=true
+restoredNotice=identity verified on this device
+
+0.3.9/code13, live UI:
+GPT 5.6 ready and confirmed from account catalog.
+
+One app-generated fixture image, production single-image client:
+image_probe=PASS
+fields_match=true
+model_slug=gpt-5.6-sol
+request_id=null
+row_count=2
+synthetic_observed_fields=(M7, Superior | C, 2400); (M7, Superior | S, 10000)
+INSTRUMENTATION_CODE=-1
+
+Unit tests=118, failures=0, errors=0, skipped=0.
+No real marketplace field-accuracy or notification result is claimed.

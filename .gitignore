@@ -1,0 +1,58 @@
+# Build & toolchain outputs
+.gradle/
+.kotlin/
+build/
+.devtools/
+artifacts/
+*.apk
+*.aab
+*.ap_
+
+# Local machine & IDE config
+local.properties
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Private accounts, credentials, secrets & signing keys
+forge-bot/accounts.json
+accounts.json
+accounts.*.json
+accounts-*.json
+fbot_accounts.xml
+secrets.json
+secrets.properties
+credentials.json
+telegram.json
+.env
+.env.*
+!.env.example
+!*.example.json
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+
+# Recon, device pulls, debug screenshots & runtime logs
+.recon/
+task-handoff/
+tasks/
+forge-bot/anchors/raw/
+forge-bot/logs/
+forge-bot/dbg_pull/
+forge-bot/ledger_pull/
+forge-bot/ledger_pull2/
+/*.png
+*.log
+*.jsonl
+*.har
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/

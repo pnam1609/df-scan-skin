@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="vn.dfscanskin.app.data.storage.FileCaptureRepositoryTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-10-27T17:40:04.666Z" hostname="LUCIFER" time="0.125">
+  <properties/>
+  <testcase name="exportOmitsPrivateUriAndImageStorageDetails" classname="vn.dfscanskin.app.data.storage.FileCaptureRepositoryTest" time="0.017"/>
+  <testcase name="retentionSkipsActiveEvidenceAndDeletesOnlyRegisteredCaptures" classname="vn.dfscanskin.app.data.storage.FileCaptureRepositoryTest" time="0.019"/>
+  <testcase name="mismatchedManifestIdentityCannotDeleteAnotherCaptureAsset" classname="vn.dfscanskin.app.data.storage.FileCaptureRepositoryTest" time="0.011"/>
+  <testcase name="recoveryDropsCorruptImageAndUnregisteredOwnedOrphanOnly" classname="vn.dfscanskin.app.data.storage.FileCaptureRepositoryTest" time="0.011"/>
+  <testcase name="futureSchemaRecordAndImageArePreservedButNotExposedToCurrentReaders" classname="vn.dfscanskin.app.data.storage.FileCaptureRepositoryTest" time="0.011"/>
+  <testcase name="interruptedCompleteManifestReplacementDoesNotSurviveRecovery" classname="vn.dfscanskin.app.data.storage.FileCaptureRepositoryTest" time="0.008"/>
+  <testcase name="commitAndRestartRestoresBytesAndManifest" classname="vn.dfscanskin.app.data.storage.FileCaptureRepositoryTest" time="0.023"/>
+  <testcase name="interruptedImageCommitRecoversWithoutPublishingCompleteRecord" classname="vn.dfscanskin.app.data.storage.FileCaptureRepositoryTest" time="0.005"/>
+  <testcase name="retentionOrdersUtcInstantsIncludingFractionalSeconds" classname="vn.dfscanskin.app.data.storage.FileCaptureRepositoryTest" time="0.016"/>
+  <testcase name="recoveryRemovesInterruptedOwnedTemporaryFilesOnly" classname="vn.dfscanskin.app.data.storage.FileCaptureRepositoryTest" time="0.003"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

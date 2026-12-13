@@ -1,0 +1,26 @@
+[
+  {
+    "path": "app\\build.gradle.kts",
+    "sha256": "CBA54F2BFB9C5F21BEFA7BEC8EC115C939A0FED3E5DB9A18C734DB7C6E5A9F44"
+  },
+  {
+    "path": "app\\src\\main\\java\\vn\\dfscanskin\\app\\data\\ai\\ModelRepository.kt",
+    "sha256": "CDE7F2490D81DB46818E8E4470C4578F899DC98C526D1AF485C4AD76C7A5484A"
+  },
+  {
+    "path": "app\\src\\test\\java\\vn\\dfscanskin\\app\\data\\ai\\ModelCatalogParserTest.kt",
+    "sha256": "B6A259C835882192DF3A9CD2E10DDD19B9F720DE7330F9EBED5F45C13ED2142C"
+  },
+  {
+    "path": "app\\src\\test\\java\\vn\\dfscanskin\\app\\composition\\AuthProbeStateTest.kt",
+    "sha256": "4C38246363B235084584E0DDA3CD7E8FCD02DF403E6AB052ECA24F0897D2B1E6"
+  },
+  {
+    "path": "app\\src\\androidTest\\java\\vn\\dfscanskin\\app\\StorageRoundTripInstrumentation.kt",
+    "sha256": "2084A315B6EEDE5421F8397A67D1C57DC3A0FA1885BCC01E8631F084C899E96E"
+  },
+  {
+    "path": "app\\src\\androidTest\\java\\vn\\dfscanskin\\app\\SyntheticImageAnalysisProbe.kt",
+    "sha256": "A0A58B710D16C63507C79E21E30D80B2F8F307C21BE1B7F262DDBA4FADC833BD"
+  }
+]

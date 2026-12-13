@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="vn.dfscanskin.app.data.auth.ProfileTokenProviderTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-10-27T17:24:34.088Z" hostname="LUCIFER" time="0.004">
+  <properties/>
+  <testcase name="returnsValidTokenWithoutRefreshing" classname="vn.dfscanskin.app.data.auth.ProfileTokenProviderTest" time="0.001"/>
+  <testcase name="serialRefreshUsesIssuedClientAndCommitsRotatedTokenSet" classname="vn.dfscanskin.app.data.auth.ProfileTokenProviderTest" time="0.001"/>
+  <testcase name="expiredTokenWithoutRefreshRequiresSignInWithoutNetworkOrProfileDeletion" classname="vn.dfscanskin.app.data.auth.ProfileTokenProviderTest" time="0.0"/>
+  <testcase name="networkFailureRetainsStoredCredentials" classname="vn.dfscanskin.app.data.auth.ProfileTokenProviderTest" time="0.001"/>
+  <testcase name="revokedRefreshRequiresReauthenticationWithoutDeletingProfile" classname="vn.dfscanskin.app.data.auth.ProfileTokenProviderTest" time="0.0"/>
+  <testcase name="directScopeWithMissingAccessOrExpiryIsRejectedBeforeRefresh" classname="vn.dfscanskin.app.data.auth.ProfileTokenProviderTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" tests="12" skipped="0" failures="0" errors="0" timestamp="2026-10-27T17:40:12.677Z" hostname="LUCIFER" time="0.004">
+  <properties/>
+  <testcase name="staleUnknownOverlayAndNonTargetWindowsStopAndCannotBeRevalidated" classname="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" time="0.001"/>
+  <testcase name="foregroundLossAfterOneRealFrameStopsAndOldTargetEvidenceCannotRestoreSession" classname="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" time="0.0"/>
+  <testcase name="invalidGeometryResetsStabilityAndSameInstantSnapshotDoesNotCountTwice" classname="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" time="0.001"/>
+  <testcase name="initialPortraitToLandscapeHandoffSettlesBeforeTheOneDisplayIsCreated" classname="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" time="0.0"/>
+  <testcase name="unfocusedWindowAndExplicitObserverLossStop" classname="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" time="0.0"/>
+  <testcase name="stoppedGateCannotBeRevivedByHandoffEventsOrSnapshots" classname="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" time="0.0"/>
+  <testcase name="evenAnInactiveSystemOverlayInvalidatesTheForegroundAttestation" classname="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" time="0.0"/>
+  <testcase name="outOfOrderSnapshotStopsInsteadOfTrustingOldTargetEvidence" classname="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" time="0.0"/>
+  <testcase name="transientUnknownHandoffEvidenceResetsAndWaitsForFreshTargetEvidence" classname="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" time="0.0"/>
+  <testcase name="inactiveApplicationWindowsDoNotReplaceTheSingleFocusedTargetWindow" classname="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" time="0.0"/>
+  <testcase name="unsafeWindowEventInvalidatesEvenWhenAFreshSnapshotAlreadyShowsTheGameAgain" classname="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" time="0.0"/>
+  <testcase name="freshTargetSnapshotsAllowDistinctFrameAcquisitionsEvenWhenPixelsMayMatch" classname="vn.dfscanskin.app.platform.capture.ForegroundCaptureGateTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

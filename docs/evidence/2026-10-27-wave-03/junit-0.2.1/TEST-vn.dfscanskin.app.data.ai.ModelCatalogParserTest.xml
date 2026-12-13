@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="vn.dfscanskin.app.data.ai.ModelCatalogParserTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-10-27T15:07:32.775Z" hostname="LUCIFER" time="0.004">
+  <properties/>
+  <testcase name="catalogRequiresStringSlugDisplayNameAndVisibility" classname="vn.dfscanskin.app.data.ai.ModelCatalogParserTest" time="0.002"/>
+  <testcase name="keepsVisibleModelsInServerOrderAndIgnoresHiddenModels" classname="vn.dfscanskin.app.data.ai.ModelCatalogParserTest" time="0.0"/>
+  <testcase name="fixedPolicyRejectsMissingOrAmbiguousCatalogIdentity" classname="vn.dfscanskin.app.data.ai.ModelCatalogParserTest" time="0.0"/>
+  <testcase name="identityOnlyProfileCannotMakeAModelRequest" classname="vn.dfscanskin.app.data.ai.ModelCatalogParserTest" time="0.001"/>
+  <testcase name="fixedPolicySelectsOnlyExactGPT56CatalogNameAndKeepsServerSlug" classname="vn.dfscanskin.app.data.ai.ModelCatalogParserTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

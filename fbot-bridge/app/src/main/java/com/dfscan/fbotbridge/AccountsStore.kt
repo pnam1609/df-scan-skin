@@ -1,0 +1,171 @@
+package com.dfscan.fbotbridge
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Stores configured Garena accounts and facility durations in app-private storage. */
+object AccountsStore {
+
+    data class Account(val label: String, val garenaId: String, val password: String, val enabled: Boolean, val name: String = "") {
+        val displayName: String get() = name.ifBlank { label }
+    }
+
+    private const val PREFS = "fbot_accounts"
+
+    fun load(ctx: Context): List<Account> {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString("accounts", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                Account(
+                    o.optString("label", "acc${i + 1}"),
+                    o.optString("id", o.optString("garena_id", "")),
+                    o.optString("password", ""),
+                    o.optBoolean("enabled", true),
+                    o.optString("name", "")
+                )
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun save(ctx: Context, accounts: List<Account>) {
+        val arr = JSONArray()
+        for (a in accounts) {
+            arr.put(JSONObject().put("label", a.label).put("id", a.garenaId)
+                .put("password", a.password).put("enabled", a.enabled).put("name", a.name))
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("accounts", arr.toString()).apply()
+    }
+
+    /** Facility craft durations in minutes (editable in UI). */
+    fun durations(ctx: Context): Map<String, Long> {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return mapOf(
+            "cyber" to prefs.getLong("dur_cyber", 9 * 60),
+            "workbench" to prefs.getLong("dur_workbench", 7 * 60 + 30),
+            "pharmacy" to prefs.getLong("dur_pharmacy", 18 * 60),
+            "armor" to prefs.getLong("dur_armor", 15 * 60),
+        )
+    }
+
+    /**
+     * Facilities whose timers end within this window are handled in ONE login:
+     * the bot waits for the LAST one and then collects + re-crafts the whole group.
+     * Default 15 minutes (user requirement 2026-11-04), editable in the UI.
+     */
+    fun groupWindowMs(ctx: Context): Long {
+        val min = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong("group_window_min", 15L)
+        return (min.coerceIn(1L, 180L)) * 60_000L
+    }
+
+    fun setGroupWindowMin(ctx: Context, minutes: Long) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("group_window_min", minutes.coerceIn(1L, 180L)).apply()
+    }
+
+    /** Reason + time of the alarm that is currently armed (for the UI). */
+    fun wakeInfo(ctx: Context): Pair<Long, String> {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return Pair(p.getLong("wake_at", 0L), p.getString("wake_reason", "") ?: "")
+    }
+
+    fun setWakeInfo(ctx: Context, at: Long, reason: String) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("wake_at", at).putString("wake_reason", reason).apply()
+    }
+
+    /** Explicit Stop remains in effect across flow completion, reboot and app updates. */
+    fun automationEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("automation_enabled", true)
+
+    /** Each explicit enable/disable invalidates callbacks from an older alarm. */
+    fun automationGeneration(ctx: Context): Long =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("automation_generation", 0L)
+
+    fun setAutomationEnabled(ctx: Context, enabled: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("automation_enabled", enabled)
+            .putLong("automation_generation", automationGeneration(ctx) + 1L).commit()
+    }
+
+    // ---------------- skin scan (28 min cadence) ----------------
+
+    fun skinEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("skin_enabled", true)
+
+    fun setSkinEnabled(ctx: Context, on: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("skin_enabled", on).apply()
+    }
+
+    /** Use the selected market account when enabled, otherwise the first usable enabled account. */
+    fun skinAccount(ctx: Context): String {
+        val selected = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("skin_account", "acc2") ?: "acc2"
+        val usable = load(ctx).filter { it.enabled && it.garenaId.isNotBlank() && it.password.isNotBlank() }
+        return usable.firstOrNull { it.label == selected }?.label ?: usable.firstOrNull()?.label ?: selected
+    }
+
+    fun setSkinAccount(ctx: Context, label: String) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("skin_account", label).apply()
+    }
+
+    fun lastSkinScanAt(ctx: Context): Long =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("skin_last", 0L)
+
+    fun setLastSkinScanAt(ctx: Context, at: Long) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("skin_last", at).commit()
+    }
+
+    /** Alert keys already sent (skin index + price) so one skin is not re-sent. */
+    fun skinSeen(ctx: Context): Set<String> {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("skin_seen", "") ?: ""
+        return if (raw.isBlank()) emptySet() else raw.split('\n').filter { it.isNotBlank() }.toSet()
+    }
+
+    fun markSkinSeen(ctx: Context, key: String) {
+        val cur = skinSeen(ctx)
+        if (cur.contains(key)) return
+        val next = (cur + key).toList().takeLast(400).joinToString("\n")
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("skin_seen", next).commit()
+    }
+
+    /** finish epoch ms per account|facility key (legacy un-keyed entries ignored). */
+    fun finishTimes(ctx: Context): Map<String, Long> {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString("finishes", null) ?: return emptyMap()
+        val out = mutableMapOf<String, Long>()
+        try {
+            val o = JSONObject(raw)
+            for (k in o.keys()) {
+                if (!k.contains("|")) continue // legacy per-facility keys (wrong account)
+                val v = o.opt(k)
+                if (v is Number) out[k] = v.toLong()
+            }
+        } catch (e: Exception) {
+            // a corrupted blob must not crash the scheduler — start clean
+        }
+        return out
+    }
+
+    fun setFinish(ctx: Context, account: String, facility: String, epochMs: Long) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val o = try {
+            JSONObject(prefs.getString("finishes", "{}") ?: "{}")
+        } catch (e: Exception) {
+            JSONObject()
+        }
+        o.put("$account|$facility", epochMs)
+        // commit (not apply): a timer lost to a process death means a missed craft
+        prefs.edit().putString("finishes", o.toString()).commit()
+    }
+}
