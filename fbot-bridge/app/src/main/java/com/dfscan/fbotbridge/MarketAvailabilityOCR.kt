@@ -33,9 +33,9 @@ object MarketAvailabilityOCR {
     fun readRemainingSeconds(ctx: Context, screen: Bitmap): Long? {
         val templates = load(ctx)
         if (templates.isEmpty() || screen.width < 1600 || screen.height < 700) return null
-        val x0 = screen.width * 2000 / 2400
+        val x0 = DisplayScaler.rightX(2000, screen.width)
         val y0 = screen.height * 870 / 1080
-        val x1 = screen.width * 2205 / 2400
+        val x1 = DisplayScaler.rightX(2205, screen.width)
         val y1 = screen.height * 908 / 1080
         if (x0 < 0 || y0 < 0 || x1 > screen.width || y1 > screen.height || x1 <= x0 || y1 <= y0) return null
 
@@ -120,9 +120,9 @@ object MarketAvailabilityOCR {
     /** True when the selected item's lower-right button is active rather than disabled. */
     fun isAvailableNow(screen: Bitmap): Boolean {
         if (screen.width < 1600 || screen.height < 700) return false
-        val x0 = screen.width * 1770 / 2400
+        val x0 = DisplayScaler.rightX(1770, screen.width)
         val y0 = screen.height * 925 / 1080
-        val x1 = screen.width * 2220 / 2400
+        val x1 = DisplayScaler.rightX(2220, screen.width)
         val y1 = screen.height * 1010 / 1080
         var colored = 0
         for (y in y0 until minOf(y1, screen.height) step 2) for (x in x0 until minOf(x1, screen.width) step 2) {

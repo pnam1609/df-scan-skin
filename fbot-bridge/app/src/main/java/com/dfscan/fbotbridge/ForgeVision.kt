@@ -36,6 +36,8 @@ object ForgeVision {
         "season_final_rank_title" to intArrayOf(373, 170, 681, 247),
         "season_press_continue" to intArrayOf(1073, 996, 1328, 1055),
         "login_guest" to intArrayOf(1528, 828, 2044, 984),
+        "match_elsewhere_title" to intArrayOf(365, 386, 915, 464),
+        "btn_cancel_login" to intArrayOf(730, 695, 1190, 790),
     )
 
     private val positions = mapOf(
@@ -68,6 +70,8 @@ object ForgeVision {
         "season_final_rank_title" to arrayOf(intArrayOf(389, 186)),
         "season_press_continue" to arrayOf(intArrayOf(1089, 1012)),
         "login_guest" to arrayOf(intArrayOf(1545, 845)),
+        "match_elsewhere_title" to arrayOf(intArrayOf(385, 406)),
+        "btn_cancel_login" to arrayOf(intArrayOf(842, 724)),
     )
 
     /** The same every-second-pixel NCC as Vision's refinement, evaluated once at a known position. */
@@ -102,16 +106,28 @@ object ForgeVision {
             (sumAB - sumA * sumB / count) / kotlin.math.sqrt(energyA * energyB)
     }
 
-    /** Use the original matcher and threshold; unfamiliar layouts keep the full-screen search. */
+    /** Use the original matcher and threshold; supports height-1080 scaled layouts of any width. */
     fun find(ctx: Context, screen: Bitmap, name: String, threshold: Double): Vision.Match? {
         val template = Vision.loadAnchor(ctx, name) ?: return null
         val region = regions[name]
-        return if (screen.width == 2400 && screen.height == 1080 && region != null) {
+        return if (screen.height == DisplayScaler.REF_H && screen.width >= 1600 && region != null) {
+            val dW = screen.width - DisplayScaler.REF_W
             if (threshold > 0.0) for (position in positions[name].orEmpty()) {
-                val score = scoreAt(screen, template, position[0], position[1])
-                if (score >= threshold) return Vision.Match(score, position[0] + template.width / 2, position[1] + template.height / 2)
+                val py = position[1]
+                if (py < 0 || py + template.height > screen.height) continue
+                val candidateXs = if (dW == 0) intArrayOf(position[0]) else intArrayOf(
+                    position[0],
+                    position[0] + dW / 2,
+                    position[0] + dW
+                )
+                for (px in candidateXs) {
+                    if (px < 0 || px + template.width > screen.width) continue
+                    val score = scoreAt(screen, template, px, py)
+                    if (score >= threshold) return Vision.Match(score, px + template.width / 2, py + template.height / 2)
+                }
             }
-            Vision.findIn(screen, template, region[0], region[1], region[2], region[3], threshold, 0)
+            val (sx0, sx1) = DisplayScaler.searchRangeX(region[0], region[2], screen.width)
+            Vision.findIn(screen, template, sx0, region[1], sx1, region[3], threshold, 0)
         } else {
             Vision.find(screen, template, threshold)
         }

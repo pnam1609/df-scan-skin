@@ -13,7 +13,7 @@
     <application
         android:label="Fbot Bridge"
         android:allowBackup="false"
-        android:theme="@android:style/Theme.Material.Light">
+        android:theme="@style/Theme.FbotDark">
 
         <activity
             android:name=".MainActivity"

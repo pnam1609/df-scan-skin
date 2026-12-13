@@ -35,11 +35,18 @@ Check if `.env` and `forge-bot/accounts.json` already exist. If missing, ask the
 | Telegram credentials *(optional)* | `.env` / `tg_set` | `TG_BOT_TOKEN`, `TG_CHAT_ID` (for alerts & Accessibility-killed warnings) |
 
 ### Execution Order for Agent
-1. Verify device via `adb devices` and resolution (`adb -s <SERIAL> shell wm size` → must be `1080x2400` / `2400x1080`).
+1. Inspect the connected device via ADB to detect OEM, Android API level, and screen size:
+   ```powershell
+   adb -s <SERIAL> shell getprop ro.product.manufacturer
+   adb -s <SERIAL> shell getprop ro.product.model
+   adb -s <SERIAL> shell getprop ro.build.version.sdk
+   adb -s <SERIAL> shell wm size
+   ```
+   *(The app auto-scales via `DisplayScaler` for 720p/1080p/1440p screens and 19:9–21:9 aspect ratios; `2400x1080` is the native zero-copy baseline.)*
 2. Ensure `fbot-bridge/local.properties` points to Android SDK, then build `:app:assembleDebug` under `fbot-bridge/`.
 3. Install APK (`adb -s <SERIAL> install -r -t fbot-bridge/app/build/outputs/apk/debug/app-debug.apk`).
-4. Restore MIUI / Android appops (`SYSTEM_ALERT_WINDOW` and MIUI `10021`), and prompt the user to enable **Accessibility → Fbot Bridge** + **Exact Alarm** on the phone (and lock app in Recents on MIUI).
-5. Forward TCP port (`adb -s <SERIAL> forward tcp:<FBOT_PORT> tcp:61083`) and assert `bridge_cli.py ping` returns `"service": true`.
+4. Apply the **Universal ADB permissions** + the **OEM-specific checklist** in Section 4 based on `ro.product.manufacturer` (**Xiaomi / MIUI / HyperOS**, **Samsung / One UI**, **OPPO / Realme / OnePlus**, or **Pixel / Stock Android**). Guide the user through the exact phone menu steps for their brand.
+5. Verify `dumpsys accessibility` shows `Bound services: {Fbot Bridge}` and `Crashed services: {}`, forward TCP port (`adb -s <SERIAL> forward tcp:<FBOT_PORT> tcp:61083`), and assert `bridge_cli.py ping` returns `"service": true` (and check `"display"` scaling output).
 6. Sync `forge-bot/accounts.json`, `skin_limits.json`, Telegram credentials (if provided), and feature switches (`skin_account`, `skin_on`/`skin_off`, `auto_sell`, `schedule`).
 7. Verify `bridge_cli.py plan` and `bridge_cli.py fstatus`, then run an initial pass (`bridge_cli.py run_all force=false`) only after confirming the user pinned their blueprints in Black Site.
 
@@ -54,7 +61,7 @@ Check if `.env` and `forge-bot/accounts.json` already exist. If missing, ask the
 - Windows PowerShell (for `scripts/*.ps1`; on macOS/Linux you can call `gradlew`, `adb`, and `bridge_cli.py` directly)
 
 ### Android Phone
-- **Screen resolution:** **2400×1080** (landscape). Coordinates and template anchors in `fbot-bridge/app/src/main/assets/` are calibrated for 2400×1080.
+- **Screen resolution:** **Auto-scaled** via `DisplayScaler` (uniform height-1080 virtual space + physical gesture mapping). Supports 720p / 1080p / 1440p displays across standard phone aspect ratios (**19:9 – 21:9**, e.g. `1600×720`, `2340×1080`, `2400×1080`, `2412×1080`, `2460×1080`, `3120×1440`, `3200×1440`). Native `2400×1080` is zero-copy. Hide navigation bars in fullscreen; verify with a live run if a phone has an unusually wide camera cutout.
 - **Android version:** **Android 11–13 (API 30–33)** recommended (`takeScreenshot` requires API 30+; `killBackgroundProcesses` for clean game exit is restricted on Android 14+).
 - **Game installed:** Garena Delta Force (`com.garena.game.df`).
 - **Phone settings:**
@@ -103,30 +110,107 @@ Output APK: `fbot-bridge/app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
-## 4. Install APK & Grant Required Permissions
+## 4. Install APK & Grant Required Permissions (By Phone Brand)
 
-Replace `<SERIAL>` with your phone's ADB serial (e.g. from `adb devices`):
+Replace `<SERIAL>` with your phone's ADB serial (from `adb devices`):
 
 ```powershell
 adb -s <SERIAL> install -r -t fbot-bridge\app\build\outputs\apk\debug\app-debug.apk
 ```
 
-### Grant background/overlay permissions via ADB
-> **MIUI / HyperOS warning:** MIUI resets op `10021` ("Start in background") on **every APK reinstall**. Re-run these two commands after every install/update:
+### 4.1 Universal Permissions (ALL Android Phones)
+
+Run these ADB commands first (safe on every Android 11+ device — Xiaomi, Samsung, Pixel, OPPO, etc.):
 
 ```powershell
+# Overlay ("Display over other apps") — required to launch the game from background
 adb -s <SERIAL> shell cmd appops set com.dfscan.fbotbridge SYSTEM_ALERT_WINDOW allow
-adb -s <SERIAL> shell cmd appops set com.dfscan.fbotbridge 10021 allow
+
+# Exact wake alarms (Android 12+ / API 31+)
+adb -s <SERIAL> shell cmd appops set com.dfscan.fbotbridge SCHEDULE_EXACT_ALARM allow
+
+# Exempt from Android Doze / battery optimization
+adb -s <SERIAL> shell dumpsys deviceidle whitelist +com.dfscan.fbotbridge
+
+# Notification permission (Android 13+ / API 33+, ignore error on Android 11-12)
+adb -s <SERIAL> shell pm grant com.dfscan.fbotbridge android.permission.POST_NOTIFICATIONS
+
+# Android 13+ sideloaded APK Restricted Settings (unlocks Accessibility toggle if supported)
+adb -s <SERIAL> shell cmd appops set com.dfscan.fbotbridge ACCESS_RESTRICTED_SETTINGS allow
 ```
 
-### One-time manual steps on the phone
-1. Open **Fbot Bridge** (`adb -s <SERIAL> shell am start -n com.dfscan.fbotbridge/.MainActivity`).
-2. Tap **1. Bật Accessibility (bắt buộc)** → enable **Fbot Bridge** in Android Accessibility Settings.
-3. Tap **2. Cho phép hiển thị trên ứng dụng khác** → allow overlay.
-4. Tap **3. Cho phép Báo thức & lời nhắc (exact alarm)** → allow exact alarms (Android 12+).
-5. **On Xiaomi / MIUI (critical):**
-   - Set **Battery saver → No restrictions** and enable **Autostart** for `Fbot Bridge`.
-   - Open **Recents (Recent apps)** → long-press **Fbot Bridge** → tap the **Lock icon 🔒** so MIUI `SwipeUpClean` cannot kill the AccessibilityService.
+Universal manual requirements on **every** phone:
+- **Screen lock:** set to **None** or **Swipe** (no PIN / pattern / fingerprint) while bot runs.
+- **Android 13+ Restricted Settings (if Accessibility toggle is greyed out):** open **Settings → Apps → Fbot Bridge → `⋮` (top-right) → Allow restricted settings**, then enable Accessibility.
+- **Android 14+ (API 34+) limitation:** crafting, login, armor sell, and skin scan all work, but Android 14+ blocks `killBackgroundProcesses()`, so after finishing a cycle the bot returns to HOME and leaves the game running in background.
+
+---
+
+### 4.2 OEM-Specific Permissions (Choose by `ro.product.manufacturer`)
+
+An AI agent should read `adb -s <SERIAL> shell getprop ro.product.manufacturer` and guide the user through the matching section below:
+
+#### A. Xiaomi / Redmi / POCO (`Xiaomi`, `Redmi`, `POCO` — MIUI / HyperOS)
+> **CRITICAL:** MIUI resets op `10021` ("Start in background") on **every APK reinstall** (`adb install -r`). Re-run `10021` after every update!
+
+1. **ADB (Xiaomi-specific background launch & Autostart permissions):**
+   ```powershell
+   adb -s <SERIAL> shell cmd appops set com.dfscan.fbotbridge 10021 allow
+   adb -s <SERIAL> shell cmd appops set com.dfscan.fbotbridge 10008 allow
+   ```
+2. **Accessibility (manual on phone):**
+   - Open **Fbot Bridge** → tap **1. Bật Accessibility (bắt buộc)** (or **Settings → Additional settings → Accessibility → Downloaded apps → Fbot Bridge**).
+   - Enable **`Use Fbot Bridge`** *(wait out MIUI's 10s warning countdown if shown; leave `Fbot Bridge shortcut` OFF and ignore Accessibility button/menu options)*.
+3. **Background & anti-kill (CRITICAL on MIUI):**
+   - **App info (`Fbot Bridge`) → Autostart = ON**.
+   - **App info → Other permissions → Display pop-up windows while running in the background = Allow** *(same as op `10021`)*.
+   - **App info → Battery saver → No restrictions**.
+   - Open **Recents (Recent apps)** → long-press **Fbot Bridge** → tap the **Lock icon 🔒**. Without this lock, MIUI `SwipeUpClean` / `OneKeyClean` kills the process and leaves `BridgeService` in `Crashed services`.
+
+#### B. Samsung Galaxy (`samsung` — One UI 4 / 5 / 6 / 7)
+> Do **not** run MIUI op `10021` on Samsung; Samsung uses standard `SYSTEM_ALERT_WINDOW` + One UI battery/Game Booster controls instead.
+
+1. **Restricted Settings (One UI 5+ / Android 13+, if Accessibility is blocked):**
+   - **Settings → Apps → Fbot Bridge → `⋮` (top-right menu) → Allow restricted settings** (verify PIN/biometric).
+2. **Accessibility (manual on phone):**
+   - **Settings → Accessibility → Installed apps → Fbot Bridge → toggle ON** *(leave `Fbot Bridge shortcut` OFF)*.
+3. **Appear on top & Exact Alarms:**
+   - **Settings → Apps → Fbot Bridge → Appear on top = ON**, **Alarms & reminders = Allow**.
+4. **Battery & Sleeping Apps (CRITICAL on One UI):**
+   - **Settings → Apps → Fbot Bridge → Battery → Unrestricted**.
+   - **Settings → Battery → Background usage limits → Never auto sleeping apps → `+` → add `Fbot Bridge`** *(prevents Samsung Device Care from putting the bot into Deep Sleep and killing alarms/Accessibility)*.
+   - **Recents anti-kill:** Open **Recents** → tap the **Fbot Bridge icon** at the top of its card → **Keep open**.
+5. **Samsung Game Booster & Display (CRITICAL during runs):**
+   - Open **Game Booster settings** (inside Gaming Hub or in-game swipe bar) → set **Auto touch protection = Never** *(otherwise Samsung locks/dims touch input after a few minutes of gameplay and blocks the bot!)*.
+   - Turn off **Edge panels** if its handle overlaps right-side controls.
+   - If the punch-hole shifts the game horizontally, check **Settings → Display → Camera cutout → Delta Force** (`Auto` vs `Show camera cutout`) and verify with one supervised run.
+
+#### C. OPPO / Realme / OnePlus (`OPPO`, `realme`, `OnePlus` — ColorOS / Realme UI / OxygenOS)
+1. **Restricted Settings (Android 13+):** **App info → `⋮` → Allow restricted settings**.
+2. **Accessibility:** **Settings → System / Additional settings → Accessibility → Downloaded apps → Fbot Bridge → ON**.
+3. **Background & Battery:** **App info → Battery usage → Allow foreground activity = ON, Allow background activity = ON, Allow auto-launch = ON**; **Display over other apps = Allow**; lock **Fbot Bridge** in **Recents** (`⋮` → Lock).
+
+#### D. Google Pixel / Motorola / Stock Android (`Google`, `motorola`, etc.)
+1. **Restricted Settings (Android 13+):** **App info → `⋮` → Allow restricted settings**.
+2. **Accessibility:** **Settings → Accessibility → Downloaded apps → Fbot Bridge → Use Fbot Bridge = ON**.
+3. **Battery & Permissions:** **App info → App battery usage → Unrestricted**, **Display over other apps = Allow**, **Alarms & reminders = Allow**.
+
+---
+
+### 4.3 Verify Permissions & Service Health via ADB (All Brands)
+
+```powershell
+# 1. AccessibilityService MUST be Bound and NOT Crashed
+adb -s <SERIAL> shell dumpsys accessibility | Select-String 'Bound services:|Crashed services:'
+
+# 2. Check universal appops + Doze whitelist
+adb -s <SERIAL> shell cmd appops get com.dfscan.fbotbridge SYSTEM_ALERT_WINDOW
+adb -s <SERIAL> shell cmd appops get com.dfscan.fbotbridge SCHEDULE_EXACT_ALARM
+adb -s <SERIAL> shell dumpsys deviceidle whitelist | Select-String 'fbotbridge'
+
+# 3. Xiaomi / Redmi / POCO only:
+adb -s <SERIAL> shell cmd appops get com.dfscan.fbotbridge 10021
+```
 
 ---
 
@@ -140,7 +224,7 @@ $env:FBOT_PORT = "64749"
 
 adb -s $SERIAL forward tcp:$env:FBOT_PORT tcp:61083
 python forge-bot\bridge_cli.py ping
-# Expected: { "id": 1, "ok": true, "service": true, "pkg": "com.dfscan.fbotbridge" }
+# Expected: { "id": 1, "ok": true, "service": true, "pkg": "...", "display": "2400x1080 (gốc)" }
 ```
 
 ### Sync accounts & price limits

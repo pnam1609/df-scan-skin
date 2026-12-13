@@ -155,6 +155,7 @@ class BridgeService : AccessibilityService() {
                 out.put("ok", true)
                 out.put("service", BridgeService.instance != null)
                 out.put("pkg", rootInActiveWindow?.packageName?.toString() ?: "")
+                out.put("display", DisplayScaler.describe(applicationContext))
             }
             "tap" -> {
                 val ok = tap(req.getInt("x"), req.getInt("y"))
@@ -235,8 +236,23 @@ class BridgeService : AccessibilityService() {
                         )
                     }
                     AccountsStore.save(applicationContext, accs)
+                    for (a in accs) {
+                        if (a.enabled) AccountsStore.clearAccountPause(applicationContext, a.label)
+                    }
                     ForgeScheduler.scheduleNext(applicationContext)
-                    out.put("ok", true); out.put("detail", "${accs.size} accounts saved")
+                    val enabledLabels = accs.filter {
+                        it.enabled && it.garenaId.isNotBlank() && it.password.isNotBlank()
+                    }.map { it.label }.toSet()
+                    val activeEng = engine
+                    val activeAcc = activeEng?.activeAccount()
+                    val stoppedRun = activeEng?.running == true &&
+                        (enabledLabels.isEmpty() || (activeAcc != null && activeAcc !in enabledLabels))
+                    if (stoppedRun) {
+                        activeEng?.stopRequested = true
+                        android.util.Log.i("FBOT", "set_accounts: stopped active run (active=$activeAcc, enabled=$enabledLabels)")
+                    }
+                    out.put("ok", true).put("stoppedActiveRun", stoppedRun)
+                        .put("detail", "${accs.size} accounts saved")
                 } else { out.put("ok", false); out.put("error", "no accounts") }
             }
             "run_all" -> {
@@ -854,8 +870,10 @@ class BridgeService : AccessibilityService() {
         return Pair(true, Base64.encodeToString(bytes, Base64.NO_WRAP))
     }
 
-    fun tap(x: Int, y: Int): Boolean {
-        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+    fun tap(x: Int, y: Int): Boolean = tapFloat(x.toFloat(), y.toFloat())
+
+    fun tapFloat(x: Float, y: Float): Boolean {
+        val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0, 60)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }

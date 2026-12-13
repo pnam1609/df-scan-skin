@@ -11,7 +11,65 @@ object AccountsStore {
         val displayName: String get() = name.ifBlank { label }
     }
 
+    data class Pause(val until: Long, val reason: String)
+
+    const val CONFLICT_PAUSE_MS = 4 * 60 * 60_000L
     private const val PREFS = "fbot_accounts"
+    private const val KEY_PAUSES = "account_pauses"
+
+    /** Active temporary account pauses (auto-expires when epoch ms <= now). */
+    fun accountPauses(ctx: Context, now: Long = System.currentTimeMillis()): Map<String, Pause> {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_PAUSES, null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val active = mutableMapOf<String, Pause>()
+            val cleaned = JSONObject()
+            var pruned = false
+            for (k in obj.keys()) {
+                val entry = obj.optJSONObject(k)
+                val until = entry?.optLong("until", 0L) ?: 0L
+                val reason = entry?.optString("reason", "") ?: ""
+                if (until > now) {
+                    active[k] = Pause(until, reason)
+                    cleaned.put(k, JSONObject().put("until", until).put("reason", reason))
+                } else {
+                    pruned = true
+                }
+            }
+            if (pruned) {
+                prefs.edit().putString(KEY_PAUSES, cleaned.toString()).commit()
+            }
+            active
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun pauseAccount(ctx: Context, label: String, durationMs: Long = CONFLICT_PAUSE_MS, reason: String = "active_match_elsewhere"): Long {
+        val until = System.currentTimeMillis() + durationMs
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val obj = try {
+            JSONObject(prefs.getString(KEY_PAUSES, "{}") ?: "{}")
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        obj.put(label, JSONObject().put("until", until).put("reason", reason))
+        prefs.edit().putString(KEY_PAUSES, obj.toString()).commit()
+        return until
+    }
+
+    fun clearAccountPause(ctx: Context, label: String) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_PAUSES, null) ?: return
+        try {
+            val obj = JSONObject(raw)
+            if (obj.has(label)) {
+                obj.remove(label)
+                prefs.edit().putString(KEY_PAUSES, obj.toString()).commit()
+            }
+        } catch (_: Exception) {}
+    }
 
     fun load(ctx: Context): List<Account> {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

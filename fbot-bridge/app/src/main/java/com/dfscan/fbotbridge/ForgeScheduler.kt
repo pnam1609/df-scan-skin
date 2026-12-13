@@ -44,11 +44,13 @@ object ForgeScheduler {
         val earliestWake = now + MIN_GAP_MS
         var best: Wake? = null
 
-        // Only accounts still configured and able to log in own schedulable timers.
+        // Only accounts still configured, enabled, and not temporarily paused own active timers.
         val accounts = AccountsStore.load(ctx).filter {
             it.enabled && it.garenaId.isNotBlank() && it.password.isNotBlank()
         }
-        val labels = accounts.map { it.label }.toSet()
+        val pauses = AccountsStore.accountPauses(ctx, now)
+        val activeAccounts = accounts.filter { it.label !in pauses }
+        val labels = activeAccounts.map { it.label }.toSet()
         val byAccount = finishes.entries
             .filter { it.key.substringBefore('|') in labels }
             .groupBy(
@@ -78,7 +80,7 @@ object ForgeScheduler {
         // The market scan runs every 28 min, serialized with the crafting wakes.
         val skinAccount = AccountsStore.skinAccount(ctx)
         if (AccountsStore.skinEnabled(ctx) &&
-            accounts.any { it.label == skinAccount }
+            activeAccounts.any { it.label == skinAccount }
         ) {
             val last = AccountsStore.lastSkinScanAt(ctx)
             val skinAt = if (last == 0L) now + MIN_GAP_MS else last + SKIN_SCAN_INTERVAL_MS
@@ -86,11 +88,17 @@ object ForgeScheduler {
             if (best == null || maxOf(skinWake.at, earliestWake) < maxOf(best!!.at, earliestWake)) best = skinWake
         }
         // A newly configured account needs a first visit even before it has any timers.
-        for (account in accounts) {
+        for (account in activeAccounts) {
             val missing = facilityNames.filter { "${account.label}|$it" !in finishes }
             if (missing.isEmpty()) continue
             val reconcile = Wake(earliestWake, "reconcile", account.label, missing)
             if (best == null || reconcile.at < maxOf(best!!.at, earliestWake)) best = reconcile
+        }
+        // Temporarily paused accounts auto-resume once their 4h cooldown expires.
+        for (account in accounts) {
+            val pause = pauses[account.label] ?: continue
+            val candidate = Wake(minOf(pause.until, now + MAX_GAP_MS), "resume_pause", account.label, listOf("resume"))
+            if (best == null || maxOf(candidate.at, earliestWake) < maxOf(best!!.at, earliestWake)) best = candidate
         }
         return best
     }
@@ -107,7 +115,13 @@ object ForgeScheduler {
         val fmt = java.text.SimpleDateFormat("HH:mm dd/MM", java.util.Locale.US)
         val sb = StringBuilder("gom lo trong ${window / 60_000L} phut\n")
         if (!AccountsStore.automationEnabled(ctx)) sb.append("tu dong dang tat\n")
+        val pauses = AccountsStore.accountPauses(ctx)
         for (account in accounts) {
+            val pause = pauses[account.label]
+            if (pause != null) {
+                sb.append("${account.displayName}: TAM TAT den ${fmt.format(java.util.Date(pause.until))} (tu bat lai sau 4h)\n")
+                continue
+            }
             val sorted = finishes.entries.filter { it.key.substringBefore('|') == account.label }
                 .map { it.key.substringAfter('|') to it.value }.sortedBy { it.second }
             var i = 0

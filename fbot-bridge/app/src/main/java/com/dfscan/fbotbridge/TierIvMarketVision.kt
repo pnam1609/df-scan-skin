@@ -69,9 +69,11 @@ object TierIvMarketVision {
     fun filtersApplied(ctx: Context, frame: Bitmap): Boolean = displayedOnly(ctx, frame) &&
         matches(ctx, frame, "tier_iv_price_up", 1080, 115, 1209, 167, 0.89)
 
-    fun emptyMarket(ctx: Context, frame: Bitmap): Boolean =
-        matches(ctx, frame, "tier_iv_no_listings", 792, 667, 1132, 711, 0.90) &&
-            matches(ctx, frame, "tier_iv_sold_out", 1904, 936, 2088, 986, 0.90) && slots(frame).isEmpty()
+    fun emptyMarket(ctx: Context, frame: Bitmap): Boolean {
+        val (soldX0, soldX1) = DisplayScaler.searchRangeX(1904, 2088, frame.width)
+        return matches(ctx, frame, "tier_iv_no_listings", 792, 667, 1132, 711, 0.90) &&
+            matches(ctx, frame, "tier_iv_sold_out", soldX0, 936, soldX1, 986, 0.90) && slots(frame).isEmpty()
+    }
 
     fun sortMenuOpen(ctx: Context, frame: Bitmap): Boolean =
         matches(ctx, frame, "tier_iv_sort_menu", 1084, 255, 1224, 383, 0.90)
@@ -87,7 +89,7 @@ object TierIvMarketVision {
     }
 
     fun slots(frame: Bitmap): List<Slot> {
-        if (frame.width != 2400 || frame.height != 1080) return emptyList()
+        if (frame.height != DisplayScaler.REF_H || frame.width < 1680) return emptyList()
         val slots = mutableListOf<Slot>()
         for ((column, x) in listOf(273, 975).withIndex()) {
             var start = -1

@@ -6,15 +6,15 @@ import android.graphics.Color
 
 /** Recognizes the provider control from its stable logo/text, excluding the animated login background. */
 object LoginVision {
-    /** Return the Garena provider button on the calibrated landscape game layout. */
+    /** Return the Garena provider button on the height-1080 landscape game layout. */
     fun providerButton(ctx: Context, screen: Bitmap): Vision.Match? {
-        if (screen.width != 2400 || screen.height != 1080) return null
+        if (screen.height != DisplayScaler.REF_H || screen.width < 1600) return null
         return ForgeVision.find(ctx, screen, "login_garena_button", 0.90)
     }
 
     /** Return Continue only when the stable FINAL RANK title and its prompt are both visible. */
     fun seasonContinueButton(ctx: Context, screen: Bitmap): Vision.Match? {
-        if (screen.width != 2400 || screen.height != 1080) return null
+        if (screen.height != DisplayScaler.REF_H || screen.width < 1600) return null
         if (ForgeVision.find(ctx, screen, "season_final_rank_title", 0.90) == null) return null
         return ForgeVision.find(ctx, screen, "season_press_continue", 0.90)
     }

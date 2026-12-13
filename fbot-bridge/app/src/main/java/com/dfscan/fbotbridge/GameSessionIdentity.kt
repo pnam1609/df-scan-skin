@@ -57,9 +57,10 @@ object GameSessionIdentity {
     }
 
     private fun capture(screen: Bitmap): ByteArray? {
-        // This is the supported device layout. Guessing a scaled UID could accept
-        // another account; an unknown layout safely takes the normal login path.
-        if (screen.width != 2400 || screen.height != 1080) return null
+        // Uniform height-1080 landscape frame: UID sits on the bottom-left black strip.
+        // If a phone's cutout shifts it, glyphVector rejects blank/obscured glyphs safely.
+        if (screen.height != DisplayScaler.REF_H || screen.width < 1600 ||
+            394 + GLYPHS * GLYPH_WIDTH > screen.width) return null
         val pixels = ByteArray(GLYPHS * GLYPH_PIXELS)
         for (glyph in 0 until GLYPHS) {
             for (y in 0 until GLYPH_HEIGHT) for (x in 0 until GLYPH_WIDTH) {
@@ -78,6 +79,7 @@ object GameSessionIdentity {
         val pixels = capture(screen) ?: return false
         return try {
             val data = records(ctx).put(account.label, JSONObject().put("version", VERSION)
+                .put("layout", "${screen.width}x${screen.height}")
                 .put("credentialBinding", credentialBinding(account))
                 .put("glyphs", Base64.getEncoder().encodeToString(pixels)))
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, data.toString()).commit()
@@ -94,7 +96,9 @@ object GameSessionIdentity {
         val matches = accounts.filter { it.enabled && it.label.isNotBlank() && it.garenaId.isNotBlank() }.filter { account ->
             try {
                 val record = data.optJSONObject(account.label) ?: return@filter false
+                val savedLayout = record.optString("layout", "${DisplayScaler.REF_W}x${DisplayScaler.REF_H}")
                 if (record.optInt("version") != VERSION ||
+                    savedLayout != "${screen.width}x${screen.height}" ||
                     record.optString("credentialBinding") != credentialBinding(account)) return@filter false
                 val expected = vectors(Base64.getDecoder().decode(record.optString("glyphs"))) ?: return@filter false
                 observed.indices.all { index ->

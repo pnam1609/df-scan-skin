@@ -151,6 +151,26 @@ class FlowEngine(private val svc: BridgeService) {
 
     fun logs(): String = synchronized(logLines) { logLines.joinToString("\n") }
 
+    @Volatile
+    private var lastSpace: DisplayScaler.Space? = null
+    @Volatile
+    private var targetAccount: String? = null
+    private var loggedScale = false
+
+    private fun activeSpace(): DisplayScaler.Space {
+        lastSpace?.let { return it }
+        val (w, h) = DisplayScaler.currentPhysicalSize(svc)
+        return DisplayScaler.spaceFor(w, h)
+    }
+
+    private fun landscapeWidth(): Int {
+        val sp = activeSpace()
+        return if (sp.isLandscape) sp.normW else DisplayScaler.REF_W
+    }
+
+    private fun rx(x2400: Int): Int = DisplayScaler.rightX(x2400, landscapeWidth())
+    private fun cx(x2400: Int): Int = DisplayScaler.centerX(x2400, landscapeWidth())
+
     private fun screenshot(): Bitmap? {
         for (attempt in 0 until 3) {
             val r = screenshotOnce()
@@ -172,7 +192,16 @@ class FlowEngine(private val svc: BridgeService) {
                         var hw: Bitmap? = null
                         try {
                             hw = android.graphics.Bitmap.wrapHardwareBuffer(r.hardwareBuffer, r.colorSpace)
-                            bmp = hw?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                            val raw = hw?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                            if (raw != null) {
+                                val (normalized, sp) = DisplayScaler.normalize(raw)
+                                lastSpace = sp
+                                if (!sp.isNative && !loggedScale) {
+                                    loggedScale = true
+                                    log("display scale: ${sp.rawW}x${sp.rawH} -> ${sp.normW}x${sp.normH}")
+                                }
+                                bmp = normalized
+                            }
                         } catch (e: Exception) {
                             android.util.Log.e("FBOT", "shot copy", e)
                         } finally {
@@ -269,12 +298,18 @@ class FlowEngine(private val svc: BridgeService) {
         }
     }
 
-    private fun tap(x: Int, y: Int): Boolean = svc.tap(x, y)
+    private fun tap(x: Int, y: Int): Boolean {
+        val (px, py) = DisplayScaler.toPhysical(x, y, activeSpace())
+        return svc.tapFloat(px, py)
+    }
 
     private fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int): Boolean {
+        val sp = activeSpace()
+        val (px1, py1) = DisplayScaler.toPhysical(x1, y1, sp)
+        val (px2, py2) = DisplayScaler.toPhysical(x2, y2, sp)
         val path = android.graphics.Path().apply {
-            moveTo(x1.toFloat(), y1.toFloat())
-            lineTo(x2.toFloat(), y2.toFloat())
+            moveTo(px1, py1)
+            lineTo(px2, py2)
         }
         val stroke = GestureDescription.StrokeDescription(path, 0, ms.toLong())
         return svc.dispatchGesture(
@@ -367,9 +402,12 @@ class FlowEngine(private val svc: BridgeService) {
     }
 
     private fun dragAndWait(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): Boolean {
+        val sp = activeSpace()
+        val (px1, py1) = DisplayScaler.toPhysical(x1, y1, sp)
+        val (px2, py2) = DisplayScaler.toPhysical(x2, y2, sp)
         val path = android.graphics.Path().apply {
-            moveTo(x1.toFloat(), y1.toFloat())
-            lineTo(x2.toFloat(), y2.toFloat())
+            moveTo(px1, py1)
+            lineTo(px2, py2)
         }
         return awaitGesture(GestureDescription.Builder().addStroke(
             GestureDescription.StrokeDescription(path, 0, durationMs.toLong())
@@ -393,6 +431,7 @@ class FlowEngine(private val svc: BridgeService) {
         } finally {
             closeGameAfterWork()
             releaseScreen()
+            targetAccount = null
             running = false
             busy = false
             forgeMode = false
@@ -893,14 +932,17 @@ class FlowEngine(private val svc: BridgeService) {
         } ?: return false
         fun mainStashSelected(screen: Bitmap): Boolean {
             var bright = 0
-            for (y in 201..215) for (x in 1225..1239) {
+            val x0 = DisplayScaler.rightX(1225, screen.width)
+            val x1 = DisplayScaler.rightX(1239, screen.width)
+            for (y in 201..215) for (x in x0..x1) {
+                if (x >= screen.width || y >= screen.height) continue
                 val color = screen.getPixel(x, y)
                 if ((Color.red(color) * 3 + Color.green(color) * 6 + Color.blue(color)) / 10 > 150) bright++
             }
             return bright >= 30
         }
         if (!mainStashSelected(drawer)) {
-            if (!tapAndWait(1232, 207)) return false
+            if (!tapAndWait(rx(1232), 207)) return false
             drawer = awaitForgeFrame("sort Main Stash selected", 5000, 2) {
                 forgeMatch(it, "sort_drawer_main", 0.85) != null && mainStashSelected(it)
             } ?: return false
@@ -922,8 +964,9 @@ class FlowEngine(private val svc: BridgeService) {
         // The form's preview render is SMALLER than the 190px ledger crop, so the
         // template has to be scaled down (a direct findIn would be rejected: the
         // template must fit inside the region). Measured 0.83 for the right item.
+        val (px0, px1) = DisplayScaler.searchRangeX(LIST_PREVIEW[0], LIST_PREVIEW[2], scr.width)
         val m = Vision.findMultiScale(
-            scr, icon, 0.55, LIST_PREVIEW[0], LIST_PREVIEW[1], LIST_PREVIEW[2], LIST_PREVIEW[3],
+            scr, icon, 0.55, px0, LIST_PREVIEW[1], px1, LIST_PREVIEW[3],
             floatArrayOf(0.55f, 0.7f, 0.85f, 1.0f)
         )
         val best = m?.score ?: 0.0
@@ -974,7 +1017,7 @@ class FlowEngine(private val svc: BridgeService) {
         var sig = StashVision.signature(scr)
         var reachedBottom = false
         while (page < 22 && !stopRequested) {
-            if (!dragAndWait(1700, 850, 1700, 300, 600)) return "khong cuon duoc kho"
+            if (!dragAndWait(rx(1700), 850, rx(1700), 300, 600)) return "khong cuon duoc kho"
             val next = settledStash() ?: return "kho SELL chua dung sau cuon"
             val ns = StashVision.signature(next)
             recycle(scr)
@@ -996,12 +1039,14 @@ class FlowEngine(private val svc: BridgeService) {
             if (stopRequested) return "stopped"
             val matchingAt = android.os.SystemClock.elapsedRealtime()
             val m = Vision.findMultiScale(
-                scr, icon, SELL_MIN_SCORE, 1180, 120, 2280, 1000, Vision.ARMOR_SCALES
+                scr, icon, SELL_MIN_SCORE,
+                DisplayScaler.rightX(1180, scr.width), 120,
+                DisplayScaler.rightX(2280, scr.width), 1000, Vision.ARMOR_SCALES
             )
             log("sell: search page=$i elapsed=${android.os.SystemClock.elapsedRealtime() - matchingAt}ms match=${m?.score}")
             if (m != null) { hit = m; foundPage = i; break }
             if (i < 3) {
-                if (!dragAndWait(1700, 300, 1700, 850, 600)) return "khong cuon len duoc kho"
+                if (!dragAndWait(rx(1700), 300, rx(1700), 850, 600)) return "khong cuon len duoc kho"
                 val next = settledStash() ?: return "kho SELL chua dung sau cuon len"
                 recycle(scr)
                 scr = next
@@ -1087,6 +1132,7 @@ class FlowEngine(private val svc: BridgeService) {
         } finally {
             if (sessionReady) closeGameAfterWork()
             releaseScreen()
+            targetAccount = null
             running = false
             busy = false
         }
@@ -1111,14 +1157,29 @@ class FlowEngine(private val svc: BridgeService) {
                 log("game stop skipped: game is not foreground")
                 return false
             }
-            // Android 14+ restricts this API to the caller's own processes.
-            if (android.os.Build.VERSION.SDK_INT >= 34) return failed("background process stop unsupported on this Android version")
-            if (svc.checkSelfPermission(android.Manifest.permission.KILL_BACKGROUND_PROCESSES) !=
-                android.content.pm.PackageManager.PERMISSION_GRANTED) return failed("background process stop permission missing")
-            if (!backToLobby()) return failed("lobby not reached")
-            if (currentAccount == null) identifyLobbySession()
+            val atLobby = backToLobby()
+            if (!atLobby) {
+                val scr = screenshot()
+                val onLoginOrMatchModal = try {
+                    scr != null && (providerLoginVisible(scr) || loginFormVisible() ||
+                        matchOn(scr, "match_elsewhere_title", 0.85) != null)
+                } finally { recycle(scr) }
+                if (!onLoginOrMatchModal) return failed("lobby not reached")
+                log("game stop: dang o man login/popup — ve HOME luon")
+            } else if (currentAccount == null) {
+                identifyLobbySession()
+            }
             if (stopRequested) return false
             if (!svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)) return failed("HOME rejected")
+            // Android 14+ restricts killBackgroundProcesses to the caller's own processes,
+            // so returning to HOME is the clean idle exit on API 34+.
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                log("game returned to HOME (Android 14+ blocks background process stop)")
+                currentAccount = null
+                return true
+            }
+            if (svc.checkSelfPermission(android.Manifest.permission.KILL_BACKGROUND_PROCESSES) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) return failed("background process stop permission missing")
             val deadline = android.os.SystemClock.elapsedRealtime() + 5000L
             var stable = 0
             while (!stopRequested && android.os.SystemClock.elapsedRealtime() < deadline) {
@@ -1158,6 +1219,7 @@ class FlowEngine(private val svc: BridgeService) {
             return if (closeGameAfterWork()) "ok, game background stop requested" else "game stop failed or skipped"
         } finally {
             releaseScreen()
+            targetAccount = null
             running = false
             busy = false
         }
@@ -1215,6 +1277,15 @@ class FlowEngine(private val svc: BridgeService) {
     }
 
     private fun tapAndWait(x: Int, y: Int, durationMs: Long = 60L): Boolean {
+        val (px, py) = DisplayScaler.toPhysical(x, y, activeSpace())
+        val path = android.graphics.Path().apply { moveTo(px, py) }
+        return awaitGesture(GestureDescription.Builder().addStroke(
+            GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(50L, 20000L))
+        ).build(), 3000L)
+    }
+
+    /** Tap physical screen pixels directly (e.g. AccessibilityNodeInfo.getBoundsInScreen). */
+    private fun tapAndWaitPhysical(x: Int, y: Int, durationMs: Long = 60L): Boolean {
         val path = android.graphics.Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         return awaitGesture(GestureDescription.Builder().addStroke(
             GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(50L, 20000L))
@@ -1227,7 +1298,7 @@ class FlowEngine(private val svc: BridgeService) {
         sleep(900)
         var filter = screenshot() ?: return false
         try {
-        val tierXs = intArrayOf(TIER_FIRST[0], 989, 1348, 1707)
+        val tierXs = intArrayOf(cx(TIER_FIRST[0]), cx(989), cx(1348), cx(1707))
         fun hits(screen: Bitmap, x: Int): Int {
             var hits = 0
             for (y in 475..485) for (xx in x - 5..x + 5) {
@@ -1292,7 +1363,7 @@ class FlowEngine(private val svc: BridgeService) {
         } finally {
             recycle(confirmed)
         }
-        if (!tapAndWait(TIER_OK[0], TIER_OK[1])) return false
+        if (!tapAndWait(cx(TIER_OK[0]), TIER_OK[1])) return false
         sleep(1200)
         log("skin COLLECTION_FILTER Tier=$tierLabel")
         return true
@@ -1306,7 +1377,7 @@ class FlowEngine(private val svc: BridgeService) {
         if (stopRequested) return false
         if (!backToLobby()) return false
         if (stopRequested) return false
-        tap(MARKET_TAB[0], MARKET_TAB[1]); sleep(4500)
+        tap(cx(MARKET_TAB[0]), MARKET_TAB[1]); sleep(4500)
         val scr = screenshot() ?: return false
         val isMarket = try { identify(scr) == "market" } finally { recycle(scr) }
         if (!isMarket) { debugShot("skin_no_market"); back(); sleep(1500); return false }
@@ -1342,7 +1413,7 @@ class FlowEngine(private val svc: BridgeService) {
             val rows = SkinCode.visibleRows(svc.applicationContext, sc)
             if (rows.isEmpty()) return "khong thay dong"
             tap(SKIN_LIST_X, rows[0].first + 90); sleep(1500)
-            tap(BUY_BTN[0], BUY_BTN[1]); sleep(3500)
+            tap(rx(BUY_BTN[0]), BUY_BTN[1]); sleep(3500)
             val s1 = screenshot() ?: return "no listing"
             saveShot("probe_0_listing", s1)
             log("probe: listing=" + identify(s1))
@@ -1401,8 +1472,8 @@ class FlowEngine(private val svc: BridgeService) {
         //   sort dropdown -> Price up
         val steps = arrayOf(
             intArrayOf(542, 132, 2000),         // open the FILTER drawer
-            intArrayOf(1996, 451, 800),         // RARITY = Elite
-            intArrayOf(1972, 980, 2000),        // CONFIRM
+            intArrayOf(rx(1996), 451, 800),     // RARITY = Elite
+            intArrayOf(rx(1972), 980, 2000),    // CONFIRM
             intArrayOf(1030, 128, 1400),        // visibility dropdown
             intArrayOf(722, 296, 1400),         // Displayed Only
             intArrayOf(1470, 129, 1400),        // sort dropdown
@@ -1626,7 +1697,7 @@ class FlowEngine(private val svc: BridgeService) {
             log("skin: danh sach khong cuon duoc ($tag) — bo qua")
             return "fail"
         }
-        tap(BUY_BTN[0], BUY_BTN[1]); sleep(4500)
+        tap(rx(BUY_BTN[0]), BUY_BTN[1]); sleep(4500)
         val s2 = screenshot() ?: return "fail"
         if (identify(s2) != "purchase") {
             debugShot("skin_no_purchase_$tag")
@@ -1684,9 +1755,12 @@ class FlowEngine(private val svc: BridgeService) {
         if (stopRequested) return false
         val done = java.util.concurrent.CountDownLatch(1)
         var completed = false
+        val sp = activeSpace()
+        val (px1, py1) = DisplayScaler.toPhysical(380, fromY, sp)
+        val (px2, py2) = DisplayScaler.toPhysical(380, toY, sp)
         val path = android.graphics.Path().apply {
-            moveTo(380f, fromY.toFloat())
-            lineTo(380f, toY.toFloat())
+            moveTo(px1, py1)
+            lineTo(px2, py2)
         }
         val accepted = svc.dispatchGesture(
             GestureDescription.Builder().addStroke(
@@ -1955,7 +2029,7 @@ class FlowEngine(private val svc: BridgeService) {
                     found.add(skin.id)
                     recycle(confirmed)
                     recycle(focused)
-                    if (!tapAndWait(BUY_BTN[0], BUY_BTN[1])) return "khong mo duoc listing Tier IV ${skin.id}"
+                    if (!tapAndWait(rx(BUY_BTN[0]), BUY_BTN[1])) return "khong mo duoc listing Tier IV ${skin.id}"
                     val listing = awaitForgeFrame("Tier IV listing ${skin.id}", 10000, 2) {
                         TierIvMarketVision.listingOpen(ctx, it)
                     } ?: return "listing Tier IV chua hien ${skin.id}"
@@ -2109,7 +2183,7 @@ class FlowEngine(private val svc: BridgeService) {
                         recycle(current.first)
                     }
                     log("skin FOCUS page=$page y=${confirmed.y} expected=${expected ?: "new"}")
-                    if (!tap(BUY_BTN[0], BUY_BTN[1])) return fail("PURCHASE bi tu choi")
+                    if (!tap(rx(BUY_BTN[0]), BUY_BTN[1])) return fail("PURCHASE bi tu choi")
                     opened++
                     val title = Vision.loadAnchor(svc, "purchase_title") ?: return fail("thieu purchase anchor")
                     val listingDeadline = android.os.SystemClock.elapsedRealtime() + 10000L
@@ -2451,7 +2525,7 @@ class FlowEngine(private val svc: BridgeService) {
             if (!bringUpAndLogin()) return "khong mo duoc game/lobby"
             if (!openCrateList()) return "khong mo duoc DELUXE CRATE"
             tap(SKIN_LIST_X, SKIN_ROW_Y0); sleep(3000)
-            tap(BUY_BTN[0], BUY_BTN[1]); sleep(4500)
+            tap(rx(BUY_BTN[0]), BUY_BTN[1]); sleep(4500)
             val s = screenshot() ?: return "khong chup duoc"
             if (identify(s) != "purchase") return "khong mo duoc listing"
             applyListingFilters()
@@ -2513,7 +2587,7 @@ class FlowEngine(private val svc: BridgeService) {
                     val rows = SkinCode.visibleRows(ctx, sc)
                     val r = rows.getOrNull(row) ?: continue
                     tap(SKIN_LIST_X, r.first + 90); sleep(1800)
-                    tap(BUY_BTN[0], BUY_BTN[1]); sleep(4200)
+                    tap(rx(BUY_BTN[0]), BUY_BTN[1]); sleep(4200)
                     val s2 = screenshot()
                     if (s2 != null && identify(s2) == "purchase") {
                         val strip = SkinIdentity.cropStrip(s2)
@@ -2603,6 +2677,7 @@ class FlowEngine(private val svc: BridgeService) {
             return "ok, account=$currentAccount"
         } finally {
             releaseScreen()
+            targetAccount = null
             running = false
             busy = false
             forgeMode = false
@@ -2631,6 +2706,7 @@ class FlowEngine(private val svc: BridgeService) {
                 try { ForgeScheduler.scheduleNext(svc.applicationContext) } catch (e: Exception) {}
             }
             releaseScreen()
+            targetAccount = null
             running = false
             busy = false
         }
@@ -2732,7 +2808,8 @@ class FlowEngine(private val svc: BridgeService) {
             val acc = currentAccount ?: "unknown"
             val f = java.io.File(svc.getExternalFilesDir(null), "ledger/${acc}_${card.name}.png")
             f.parentFile?.mkdirs()
-            val icon = android.graphics.Bitmap.createBitmap(ready, 1115, 485, 190, 190)
+            val iconX = DisplayScaler.centerX(1115, ready.width).coerceAtMost((ready.width - 190).coerceAtLeast(0))
+            val icon = android.graphics.Bitmap.createBitmap(ready, iconX, 485, 190, 190)
             ledgerSaved = try { f.outputStream().use { output -> icon.compress(Bitmap.CompressFormat.PNG, 90, output) } }
             finally { recycle(icon) }
             if (ledgerSaved) log("ledger icon saved: ${f.name}")
@@ -2802,7 +2879,11 @@ class FlowEngine(private val svc: BridgeService) {
 
     /** The craft screen's enabled action button (PRODUCE / QUICK REFILL), or null. */
     private fun actionButton(scr: Bitmap): Vision.Match? {
-        val (count, box) = greenPixels(scr, ACTION_BTN)
+        val region = intArrayOf(
+            DisplayScaler.rightX(ACTION_BTN[0], scr.width), ACTION_BTN[1],
+            DisplayScaler.rightX(ACTION_BTN[2], scr.width), ACTION_BTN[3]
+        )
+        val (count, box) = greenPixels(scr, region)
         if (count < 250 || box == null) return null
         return Vision.Match(count / 100.0, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
     }
@@ -2823,7 +2904,11 @@ class FlowEngine(private val svc: BridgeService) {
 
     /** The FILL ALL popup's clickable total-price button. */
     private fun fillAllConfirmButton(scr: Bitmap): Vision.Match? {
-        val (count, box) = greenPixels(scr, FILL_ALL_TOTAL)
+        val region = intArrayOf(
+            DisplayScaler.centerX(FILL_ALL_TOTAL[0], scr.width), FILL_ALL_TOTAL[1],
+            DisplayScaler.centerX(FILL_ALL_TOTAL[2], scr.width), FILL_ALL_TOTAL[3]
+        )
+        val (count, box) = greenPixels(scr, region)
         if (count < 250 || box == null) return null
         return Vision.Match(count / 100.0, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
     }
@@ -2864,7 +2949,7 @@ class FlowEngine(private val svc: BridgeService) {
      */
     private fun closeModalX(scr: Bitmap): Boolean {
         val tpl = Vision.loadAnchor(svc, "btn_close_x2") ?: return false
-        val m = Vision.findIn(scr, tpl, 1780, 0, scr.width, 340, 0.80, 0) ?: return false
+        val m = Vision.findIn(scr, tpl, DisplayScaler.rightX(1780, scr.width), 0, scr.width, 340, 0.80, 0) ?: return false
         log("dong popup (X tai ${m.cx},${m.cy})")
         tap(m.cx, m.cy)
         return true
@@ -2936,7 +3021,7 @@ class FlowEngine(private val svc: BridgeService) {
                 log("${card.name}: card thuc ra TRONG (tap mo man che tac) — đuc luon")
                 alreadyOpen = true
                 if (id == "fillall") {
-                    if (!tapAndWait(2080, 122) || awaitForgeFrame("close existing refill", 6000) {
+                    if (!tapAndWait(cx(2080), 122) || awaitForgeFrame("close existing refill", 6000) {
                         forgeMatch(it, "craft_filters", 0.80) != null && !fillAllOpen(it)
                     } == null) return false
                 }
@@ -3039,7 +3124,10 @@ class FlowEngine(private val svc: BridgeService) {
             fun newPricingOpen(screen: Bitmap): Boolean = forgeMatch(screen, "pricing_alert_title", 0.85) != null
             fun allPricingMaterialsSelected(screen: Bitmap): Boolean {
                 var tickPixels = 0
-                for (y in 858 until 884) for (x in 438 until 465) {
+                val x0 = DisplayScaler.centerX(438, screen.width)
+                val x1 = DisplayScaler.centerX(465, screen.width)
+                for (y in 858 until 884) for (x in x0 until x1) {
+                    if (x >= screen.width || y >= screen.height) continue
                     val color = screen.getPixel(x, y)
                     if (minOf(Color.red(color), Color.green(color), Color.blue(color)) > 180 &&
                         maxOf(Color.red(color), Color.green(color), Color.blue(color)) -
@@ -3051,7 +3139,8 @@ class FlowEngine(private val svc: BridgeService) {
             fun pricingOfferPixels(screen: Bitmap): IntArray {
                 // Read the price column only; previews and checkbox animations must not cause a retry.
                 val pixels = IntArray(320 * 550)
-                screen.getPixels(pixels, 0, 320, 1700, 255, 320, 550)
+                val x0 = DisplayScaler.centerX(1700, screen.width).coerceAtMost((screen.width - 320).coerceAtLeast(0))
+                screen.getPixels(pixels, 0, 320, x0, 255, 320, 550)
                 return pixels
             }
             fun pricingOffersChanged(before: IntArray, screen: Bitmap): Boolean {
@@ -3069,7 +3158,7 @@ class FlowEngine(private val svc: BridgeService) {
             fun purchaseModalClose(screen: Bitmap): Vision.Match? {
                 if (newPricingOpen(screen) || fillAllOpen(screen) || forgeMatch(screen, "fillall_title", 0.82) != null) return null
                 val template = Vision.loadAnchor(svc, "btn_close_x2") ?: return null
-                return Vision.findIn(screen, template, 1780, 0, screen.width, 340, 0.80, 0)
+                return Vision.findIn(screen, template, DisplayScaler.rightX(1780, screen.width), 0, screen.width, 340, 0.80, 0)
             }
             fun purchaseState(screen: Bitmap?): String = when {
                 screen == null -> if (stopRequested) "STOPPED" else "TIMEOUT"
@@ -3114,7 +3203,7 @@ class FlowEngine(private val svc: BridgeService) {
                     "screenshot" to craftEvidence("new_pricing_${pricingAttempt}_before", afterBuy))
                 val alreadySelected = allPricingMaterialsSelected(afterBuy!!)
                 craftEvent("new_pricing_select_all_state", "pricingAttempt" to pricingAttempt, "selected" to alreadySelected)
-                if (!alreadySelected && !craftTap("new_pricing_select_all", 450, 870, 160L)) return false
+                if (!alreadySelected && !craftTap("new_pricing_select_all", cx(450), 870, 160L)) return false
                 val selected = awaitForgeFrame("${card.name} new pricing selection $pricingAttempt", 3000, 2) {
                     newPricingOpen(it) && allPricingMaterialsSelected(it)
                 }
@@ -3265,7 +3354,7 @@ class FlowEngine(private val svc: BridgeService) {
         try {
             if (forgeMatch(current, "settings_title") == null) {
                 if (forgeMatch(current, "lobby_prepare") == null || forgeMatch(current, "bs_tab") == null) return false
-                if (!tapAndWait(2250, 56)) return false
+                if (!tapAndWait(rx(2250), 56)) return false
             }
         } finally {
             recycle(current)
@@ -3348,12 +3437,56 @@ class FlowEngine(private val svc: BridgeService) {
             val button = later ?: return false
             val bounds = android.graphics.Rect().also { button.getBoundsInScreen(it) }
             log("login: optional registration — Register Later")
-            return tapAndWait(bounds.centerX(), bounds.centerY())
+            return tapAndWaitPhysical(bounds.centerX(), bounds.centerY())
         } finally { later?.recycle(); root.recycle() }
+    }
+
+    /** Active account currently being handled by this engine (for safe stop-on-disable). */
+    fun activeAccount(): String? = currentAccount ?: targetAccount
+
+    /** Pause an account for 4 hours on login conflict/kick so the bot does not retry repeatedly. */
+    private fun pauseAccountForConflict(account: AccountsStore.Account?, reason: String, note: String) {
+        val label = account?.label ?: currentAccount ?: targetAccount ?: return
+        val ctx = svc.applicationContext
+        val until = AccountsStore.pauseAccount(ctx, label, AccountsStore.CONFLICT_PAUSE_MS, reason)
+        val fmt = java.text.SimpleDateFormat("HH:mm dd/MM", java.util.Locale.US)
+        val untilText = fmt.format(java.util.Date(until))
+        log("login: $label — $note -> tam tat 4 gio (tu bat lai luc $untilText)")
+        CraftEventLog.record(ctx, "account_paused_4h", label, null,
+            "reason" to reason, "pausedHours" to 4, "pausedUntil" to until)
+        if (Telegram.configured(ctx)) {
+            val display = account?.displayName ?: label
+            Thread {
+                try {
+                    Telegram.sendMessage(
+                        ctx,
+                        "Tạm tắt $display trong 4 giờ (tự bật lại lúc $untilText): $note."
+                    )
+                } catch (_: Exception) {}
+            }.start()
+        }
+    }
+
+    /**
+     * Detect Delta Force's "You are in a match on another platform" dialog.
+     * NEVER tap the green right button (which kicks the player out of their live match).
+     * Instead tap CANCEL LOGIN, pause this account for 4 hours (auto-resumes after 4h), and back off.
+     */
+    private fun handleActiveMatchElsewhere(screen: Bitmap, account: AccountsStore.Account?): Boolean {
+        if (matchOn(screen, "match_elsewhere_title", 0.85) == null) return false
+        val cancelBtn = matchOn(screen, "btn_cancel_login", 0.82) ?: return false
+        tapAndWait(cancelBtn.cx, cancelBtn.cy)
+        val closed = awaitForgeFrame("match elsewhere canceled", 6000) {
+            matchOn(it, "match_elsewhere_title", 0.85) == null
+        }
+        recycle(closed)
+        pauseAccountForConflict(account, "active_match_elsewhere", "đang trong trận ở máy khác (đã bấm CANCEL LOGIN)")
+        return true
     }
 
     private fun loginAccount(account: AccountsStore.Account): Boolean {
         currentAccount = null
+        targetAccount = account.label
         fun isLogin(screen: Bitmap): Boolean = providerLoginVisible(screen) || loginFormVisible()
         fun popupTitle(screen: Bitmap): String? = when {
             matchOn(screen, "exit_title", 0.85) != null -> "exit_title"
@@ -3374,7 +3507,10 @@ class FlowEngine(private val svc: BridgeService) {
             return result
         }
         val first = screenshot() ?: return false
-        val firstPopupFailed = try { handleLoginPopup(first) == false } finally { recycle(first) }
+        val firstMatchElsewhere = try { handleActiveMatchElsewhere(first, account) } finally { recycle(first) }
+        if (firstMatchElsewhere) return false
+        val first2 = screenshot() ?: return false
+        val firstPopupFailed = try { handleLoginPopup(first2) == false } finally { recycle(first2) }
         if (firstPopupFailed) return false
         if (!waitLoginScreen()) {
             log("khong thay man hinh login")
@@ -3384,8 +3520,8 @@ class FlowEngine(private val svc: BridgeService) {
         // Sample only the checkmark interior; the old landscape box included bright background.
         fun tosHits(screen: Bitmap): Int {
             val land = screen.width > screen.height
-            val xa = if (land) 848 else 840
-            val xb = if (land) 862 else 868
+            val xa = if (land) DisplayScaler.centerX(848, screen.width) else 840
+            val xb = if (land) DisplayScaler.centerX(862, screen.width) else 868
             val ya = if (land) 970 else 962
             val yb = if (land) 984 else 988
             var bright = 0
@@ -3405,7 +3541,8 @@ class FlowEngine(private val svc: BridgeService) {
                 log("login: credential form already open, skip provider TOS")
             } else if (tosHits(tosFrame) < 8) {
                 val land = tosFrame.width > tosFrame.height
-                if (!tapAndWait(if (land) 855 else 851, if (land) 978 else 967)) return false
+                val tosX = if (land) DisplayScaler.centerX(855, tosFrame.width) else 851
+                if (!tapAndWait(tosX, if (land) 978 else 967)) return false
                 val confirmed = awaitForgeFrame("TOS checked", 8000, 2) { tosHits(it) >= 8 }
                     ?: run { log("TOS: chua xac nhan sau mot tap — dung"); return false }
                 try { log("TOS da tick bright=${tosHits(confirmed)}") } finally { recycle(confirmed) }
@@ -3454,8 +3591,9 @@ class FlowEngine(private val svc: BridgeService) {
                 editables.forEach { it.recycle() }
                 val frame = screenshot() ?: continue
                 try {
+                    if (handleActiveMatchElsewhere(frame, account)) { currentAccount = null; return false }
                     val popup = handleLoginPopup(frame)
-                    if (popup == false) return false
+                    if (popup == false) { currentAccount = null; return false }
                     if (popup == true) continue
                     val provider = LoginVision.providerButton(svc, frame)
                     if (provider != null) {
@@ -3497,10 +3635,12 @@ class FlowEngine(private val svc: BridgeService) {
         val t0 = System.currentTimeMillis()
         var popupTries = 0
         var lastLoginState = "unknown"
+        var backOnGameLoginSince = 0L
         while (System.currentTimeMillis() - t0 < 180_000 && !stopRequested) {
             if (loginVerificationRequired(account.label)) return false
             val s2 = screenshot() ?: continue
             try {
+                if (handleActiveMatchElsewhere(s2, account)) { currentAccount = null; return false }
                 val inLobby = lobbyVisible(s2)
                 val state = when {
                     inLobby -> "lobby"
@@ -3511,6 +3651,19 @@ class FlowEngine(private val svc: BridgeService) {
                 if (state != lastLoginState) {
                     lastLoginState = state
                     log("login state after submit=${state}")
+                }
+                // If the game bounces back to provider login and stays >=15s after submitting
+                // credentials (e.g. kicked by another device login), pause this account for 4h.
+                if (state == "game_login") {
+                    val now = System.currentTimeMillis()
+                    if (backOnGameLoginSince == 0L) backOnGameLoginSince = now
+                    else if (now - backOnGameLoginSince >= 15_000L) {
+                        debugShot("login_stuck_${account.label}")
+                        pauseAccountForConflict(account, "login_kicked_to_login", "bị đá về màn đăng nhập sau khi login (có thể đang đăng nhập máy khác)")
+                        return false
+                    }
+                } else {
+                    backOnGameLoginSince = 0L
                 }
                 if (inLobby) {
                     val stable = awaitForgeFrame("authenticated lobby stable", 10000, 2) { lobbyVisible(it) }
@@ -3628,8 +3781,20 @@ class FlowEngine(private val svc: BridgeService) {
 
             // Reuse a verified matching lobby; switch only for another account's due work.
             // Stop the game once all due accounts finish, without an explicit logout.
+            val pauses = AccountsStore.accountPauses(ctx, now0)
             for ((index, acc) in accounts.withIndex()) {
                 if (stopRequested) return "stopped"
+                val pause = pauses[acc.label]
+                if (pause != null) {
+                    if (forceAll) {
+                        AccountsStore.clearAccountPause(ctx, acc.label)
+                    } else {
+                        val fmt = java.text.SimpleDateFormat("HH:mm dd/MM", java.util.Locale.US)
+                        log("${acc.label}: dang tam tat den ${fmt.format(java.util.Date(pause.until))} (${pause.reason}) — bo qua, KHONG login")
+                        skipped++
+                        continue
+                    }
+                }
 
                 // Which furnaces of this account actually need a login now?
                 val targets = if (forceAll) facilities else facilities.filter { card ->
@@ -3646,6 +3811,7 @@ class FlowEngine(private val svc: BridgeService) {
                 }
                 log("=== account ${acc.label}: ${targets.joinToString { it.name }}" +
                     (if (needSkin) " + skin scan" else "") + " ===")
+                targetAccount = acc.label
                 attempted++
                 var accountFailed = false
                 CraftEventLog.record(ctx, "account_pass_start", acc.label, null,
@@ -3667,6 +3833,7 @@ class FlowEngine(private val svc: BridgeService) {
                 // wait: login screen or lobby
                 var atLogin = false
                 var atLobby = false
+                var matchElsewhere = false
                 val t1 = System.currentTimeMillis()
                 var lastSeen = System.currentTimeMillis()
                 while (System.currentTimeMillis() - t1 < 240_000 && !stopRequested) {
@@ -3676,6 +3843,10 @@ class FlowEngine(private val svc: BridgeService) {
                     }
                     val scr = screenshot() ?: continue
                     try {
+                        if (handleActiveMatchElsewhere(scr, acc)) {
+                            matchElsewhere = true
+                            break
+                        }
                         if (skipOptionalRegistration() || continueSeasonSummary(scr)) {
                             lastSeen = System.currentTimeMillis()
                             sleep(1000)
@@ -3744,6 +3915,10 @@ class FlowEngine(private val svc: BridgeService) {
                     } finally {
                         recycle(scr)
                     }
+                }
+                if (matchElsewhere) {
+                    failed(acc.label, "active_match_elsewhere", "paused 4h after CANCEL LOGIN")
+                    continue
                 }
                 if (!atLogin && !atLobby) {
                     debugShot("not_ready_${acc.label}")
@@ -3837,6 +4012,7 @@ class FlowEngine(private val svc: BridgeService) {
             // Replan after completion or failure. The scheduler preserves an explicit Stop.
             try { ForgeScheduler.scheduleNext(ctx) } catch (e: Exception) {}
             releaseScreen()
+            targetAccount = null
             running = false
             busy = false
             forgeMode = false
