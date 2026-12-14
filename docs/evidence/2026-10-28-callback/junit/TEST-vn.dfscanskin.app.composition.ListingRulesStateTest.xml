@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="vn.dfscanskin.app.composition.ListingRulesStateTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-10-27T17:40:03.851Z" hostname="LUCIFER" time="0.02">
-  <properties/>
-  <testcase name="emptyStateDoesNotCreateOrActivateAnExampleConfiguration" classname="vn.dfscanskin.app.composition.ListingRulesStateTest" time="0.006"/>
-  <testcase name="failedImportsKeepActiveSnapshotAndRestoredRevisionIsStable" classname="vn.dfscanskin.app.composition.ListingRulesStateTest" time="0.014"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

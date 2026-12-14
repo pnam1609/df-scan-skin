@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="vn.dfscanskin.app.data.storage.AtomicListingRuleStoreTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-10-27T15:37:59.821Z" hostname="LUCIFER" time="0.004">
-  <properties/>
-  <testcase name="rejectsOversizedDataBeforeWriting" classname="vn.dfscanskin.app.data.storage.AtomicListingRuleStoreTest" time="0.002"/>
-  <testcase name="storesExactJsonAndPreservesPreviousBytesWhenAtomicWriteFails" classname="vn.dfscanskin.app.data.storage.AtomicListingRuleStoreTest" time="0.002"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

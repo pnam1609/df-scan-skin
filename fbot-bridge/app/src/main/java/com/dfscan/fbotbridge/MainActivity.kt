@@ -1381,7 +1381,10 @@ class MainActivity : Activity() {
     private fun renderReports(svcOn: Boolean, force: Boolean) {
         val skinOn = AccountsStore.skinEnabled(this)
         val (tgPending, tgFailed) = telegramCounts()
-        val fp = listOf(svcOn, skinOn, tgPending, tgFailed, sendingReport, reportTextCache?.hashCode()).joinToString("|")
+        val tgConfigured = Telegram.configured(this)
+        val tgMasked = Telegram.maskedChat(this)
+        val tgThread = Telegram.threadId(this)
+        val fp = listOf(svcOn, skinOn, tgPending, tgFailed, tgConfigured, tgMasked, tgThread, sendingReport, reportTextCache?.hashCode()).joinToString("|")
         if (!force && fp == lastReportsFingerprint) return
         lastReportsFingerprint = fp
 
@@ -1466,6 +1469,17 @@ class MainActivity : Activity() {
 
         // Telegram & Logs Storage Card
         val sysCard = addSectionCard(reportsContent, "Telegram & Nhật ký", "Gọn nhẹ")
+        val tgTargetSub = when {
+            !tgConfigured -> "Chưa cấu hình bot/group nhận báo cáo"
+            tgThread > 0L -> "Đã cấu hình · Group $tgMasked · Topic #$tgThread"
+            else -> "Đã cấu hình · Group $tgMasked"
+        }
+        sysCard.addView(buildSwitchRow(
+            "Bot & Group Telegram",
+            tgTargetSub,
+            buildValuePill(if (tgConfigured) "Sửa" else "Thiết lập") { showTelegramSheet() }
+        ))
+        sysCard.addView(UiTheme.divider(this, 10))
         val outboxText = "$tgPending chờ · $tgFailed lỗi"
         val outboxCol = when {
             tgFailed > 0 -> UiTheme.STATUS_DANGER_TEXT
@@ -1614,6 +1628,267 @@ class MainActivity : Activity() {
             }
         })
         setOnClickListener { onClick() }
+    }
+
+    private fun showTelegramSheet() {
+        val dialog = Dialog(this, R.style.Theme_FbotSheetDialog)
+        val existingToken = Telegram.token(this)
+        val existingChat = Telegram.chat(this)
+        val existingThread = Telegram.threadId(this)
+        var tokenVisible = false
+        var testing = false
+
+        val wrapper = FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setOnClickListener { dialog.dismiss() }
+        }
+        val scroll = ScrollView(this).apply {
+            background = UiTheme.topRoundedBg(this@MainActivity, UiTheme.BG_SURFACE, 24f, UiTheme.BORDER_STRONG)
+            isClickable = true
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(this@MainActivity, 20), dp(this@MainActivity, 10), dp(this@MainActivity, 20), dp(this@MainActivity, 28))
+        }
+
+        // Drag handle
+        sheet.addView(View(this).apply {
+            background = UiTheme.roundedBg(this@MainActivity, UiTheme.BORDER_STRONG, 999f)
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 40), dp(this@MainActivity, 4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(this@MainActivity, 14)
+            }
+        })
+
+        // Header
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(this@MainActivity, 12)
+            }
+        }
+        val headTxt = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(UiTheme.text(this@MainActivity, "Cấu hình Telegram", 18f, UiTheme.TEXT_PRIMARY, bold = true))
+            addView(UiTheme.text(this@MainActivity, "Nhận cảnh báo & báo cáo theo group riêng", 11.5f, UiTheme.TEXT_SECONDARY).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(this@MainActivity, 2)
+                }
+            })
+        }
+        head.addView(headTxt)
+        head.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = UiTheme.circleBg(this@MainActivity, UiTheme.BG_SURFACE_ALT)
+            isClickable = true
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 32), dp(this@MainActivity, 32))
+            addView(VectorIconView(this@MainActivity, IconKind.CLOSE, UiTheme.TEXT_SECONDARY, 16))
+            setOnClickListener { dialog.dismiss() }
+        })
+        sheet.addView(head)
+
+        // Info note
+        val info = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiTheme.roundedBg(this@MainActivity, UiTheme.BRAND_PRIMARY_BG, 10f, UiTheme.BRAND_PRIMARY_BORDER, 1f)
+            setPadding(dp(this@MainActivity, 12), dp(this@MainActivity, 10), dp(this@MainActivity, 12), dp(this@MainActivity, 10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(this@MainActivity, 12)
+            }
+            addView(VectorIconView(this@MainActivity, IconKind.LOCK, UiTheme.BRAND_PRIMARY, 15).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 15), dp(this@MainActivity, 15)).apply {
+                    marginEnd = dp(this@MainActivity, 8)
+                }
+            })
+            addView(UiTheme.text(this@MainActivity, "Cấu hình lưu riêng trên máy này (hoặc đồng bộ từ telegram.json qua PC). Mỗi máy có thể báo về một group khác nhau.", 11.5f, UiTheme.BRAND_PRIMARY).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+        }
+        sheet.addView(info)
+
+        fun addField(label: String, initial: String, hint: String, helper: String?, isSecret: Boolean = false, isNumeric: Boolean = false): EditText {
+            sheet.addView(UiTheme.text(this, label, 11.5f, UiTheme.TEXT_SECONDARY, bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(this@MainActivity, 5)
+                }
+            })
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiTheme.roundedBg(this@MainActivity, UiTheme.BG_SURFACE_ALT, 10f, UiTheme.BORDER_SUBTLE, 1f)
+                setPadding(dp(this@MainActivity, 12), dp(this@MainActivity, 2), dp(this@MainActivity, 10), dp(this@MainActivity, 2))
+                minimumHeight = dp(this@MainActivity, 44)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(this@MainActivity, if (helper != null) 4 else 10)
+                }
+            }
+            val edit = EditText(this).apply {
+                setText(initial)
+                this.hint = hint
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextColor(UiTheme.TEXT_PRIMARY)
+                setHintTextColor(UiTheme.TEXT_MUTED)
+                background = null
+                isSingleLine = true
+                inputType = when {
+                    isSecret -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    isNumeric -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+                    else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                }
+                typeface = android.graphics.Typeface.SANS_SERIF
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            box.addView(edit)
+            if (isSecret) {
+                val eyeIc = VectorIconView(this, IconKind.EYE_OFF, UiTheme.TEXT_SECONDARY, 18)
+                box.addView(LinearLayout(this).apply {
+                    gravity = Gravity.CENTER
+                    isClickable = true
+                    layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 34), dp(this@MainActivity, 34))
+                    addView(eyeIc)
+                    setOnClickListener {
+                        tokenVisible = !tokenVisible
+                        val sel = edit.selectionEnd.coerceAtLeast(0)
+                        edit.inputType = if (tokenVisible) {
+                            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                        } else {
+                            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        }
+                        edit.typeface = android.graphics.Typeface.SANS_SERIF
+                        edit.setSelection(minOf(sel, edit.text.length))
+                        eyeIc.kind = if (tokenVisible) IconKind.EYE else IconKind.EYE_OFF
+                        eyeIc.invalidate()
+                    }
+                })
+            }
+            sheet.addView(box)
+            if (helper != null) {
+                sheet.addView(UiTheme.text(this, helper, 11f, UiTheme.TEXT_MUTED).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(this@MainActivity, 10)
+                    }
+                })
+            }
+            return edit
+        }
+
+        val etToken = addField(
+            "Bot Token (@BotFather)",
+            "",
+            if (existingToken.isNotBlank()) "••••••••••••" else "123456789:AA...",
+            if (existingToken.isNotBlank()) "Để trống nếu giữ nguyên Bot Token hiện tại" else "Tạo bot bằng @BotFather rồi dán token vào đây",
+            isSecret = true
+        )
+        val etChat = addField(
+            "Chat ID / Group ID",
+            existingChat,
+            "vd: -1001234567890",
+            "Group Telegram thường bắt đầu bằng dấu - (hoặc -100...)",
+            isNumeric = true
+        )
+        val etThread = addField(
+            "Topic ID (tùy chọn)",
+            if (existingThread > 0L) existingThread.toString() else "",
+            "Để trống nếu group không chia Topic",
+            null,
+            isNumeric = true
+        )
+
+        val statusTxt = UiTheme.text(this, "", 11.5f, UiTheme.BRAND_PRIMARY).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(this@MainActivity, 10)
+            }
+        }
+        sheet.addView(statusTxt)
+
+        fun applyInputs(): Boolean {
+            val typedToken = etToken.text.toString().removePrefix("bot").trim()
+            val finalToken = if (typedToken.isNotBlank()) typedToken else existingToken
+            val finalChat = etChat.text.toString().trim()
+            val threadRaw = etThread.text.toString().trim()
+            val finalThread = if (threadRaw.isBlank()) 0L else (threadRaw.toLongOrNull() ?: -1L)
+
+            if (finalToken.isBlank() || finalChat.isBlank()) {
+                statusTxt.text = "Cần nhập đủ Bot Token và Chat ID."
+                statusTxt.setTextColor(UiTheme.STATUS_DANGER_TEXT)
+                statusTxt.visibility = View.VISIBLE
+                return false
+            }
+            if (finalThread < 0L) {
+                statusTxt.text = "Topic ID phải là số dương hoặc để trống."
+                statusTxt.setTextColor(UiTheme.STATUS_DANGER_TEXT)
+                statusTxt.visibility = View.VISIBLE
+                return false
+            }
+            Telegram.setCredentials(this, finalToken, finalChat, finalThread)
+            refreshAll(force = true)
+            return true
+        }
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(this@MainActivity, 4)
+            }
+        }
+        btnRow.addView(UiTheme.actionButton(
+            this, "Lưu & Gửi thử",
+            UiTheme.BG_SURFACE_ALT, UiTheme.BORDER_STRONG, UiTheme.TEXT_PRIMARY
+        ) {
+            if (testing || !applyInputs()) return@actionButton
+            testing = true
+            statusTxt.text = "Đang gửi tin nhắn thử tới Telegram..."
+            statusTxt.setTextColor(UiTheme.BRAND_PRIMARY)
+            statusTxt.visibility = View.VISIBLE
+            Thread {
+                val stamp = SimpleDateFormat("HH:mm:ss dd/MM", Locale.US).format(Date())
+                val ok = Telegram.sendMessage(this, "DFScanSkin: test kết nối lúc $stamp")
+                runOnUiThread {
+                    testing = false
+                    statusTxt.text = if (ok) "Đã lưu & gửi thử thành công!" else "Gửi thất bại — kiểm tra lại Bot Token, Chat ID và quyền bot trong group."
+                    statusTxt.setTextColor(if (ok) UiTheme.STATUS_ACTIVE_TEXT else UiTheme.STATUS_DANGER_TEXT)
+                    statusTxt.visibility = View.VISIBLE
+                }
+            }.start()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(this@MainActivity, 10)
+            }
+        })
+        btnRow.addView(UiTheme.actionButton(
+            this, "Lưu",
+            UiTheme.STATUS_ACTIVE, UiTheme.STATUS_ACTIVE, UiTheme.TEXT_ON_ACCENT
+        ) {
+            if (applyInputs()) dialog.dismiss()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        sheet.addView(btnRow)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            wrapper.setOnApplyWindowInsetsListener { _, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                sheet.setPadding(dp(this, 20), dp(this, 10), dp(this, 20), bars.bottom + dp(this, 22))
+                insets
+            }
+        }
+        scroll.addView(sheet)
+        wrapper.addView(scroll)
+        dialog.setContentView(wrapper)
+        dialog.window?.apply {
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            setGravity(Gravity.BOTTOM)
+        }
+        dialog.show()
     }
 
     private fun showGroupWindowDialog(currentMin: Long) {

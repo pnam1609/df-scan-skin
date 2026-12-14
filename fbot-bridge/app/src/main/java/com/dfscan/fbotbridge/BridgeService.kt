@@ -278,10 +278,20 @@ class BridgeService : AccessibilityService() {
                 }
             }
             "tg_set" -> {
+                val thread = req.optLong("message_thread_id", req.optLong("thread", 0L))
                 Telegram.setCredentials(applicationContext,
-                    req.optString("token", ""), req.optString("chat", ""))
+                    req.optString("token", ""), req.optString("chat", ""), thread)
                 out.put("ok", true)
+                out.put("configured", Telegram.configured(applicationContext))
+                out.put("chat_masked", Telegram.maskedChat(applicationContext))
+                out.put("message_thread_id", Telegram.threadId(applicationContext))
                 out.put("detail", "telegram configured=" + Telegram.configured(applicationContext))
+            }
+            "tg_status" -> {
+                out.put("ok", true)
+                out.put("configured", Telegram.configured(applicationContext))
+                out.put("chat_masked", Telegram.maskedChat(applicationContext))
+                out.put("message_thread_id", Telegram.threadId(applicationContext))
             }
             "tg_delivery_status" -> {
                 val items = JSONArray()

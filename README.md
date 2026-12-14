@@ -7,10 +7,10 @@ Autonomous Android automation app for **Garena Delta Force** (`com.garena.game.d
 
 > **Note on repository layout:**
 > - `fbot-bridge/` — **Production standalone Android app** (`com.dfscan.fbotbridge`). Runs on the phone without a PC once configured.
-> - `forge-bot/` — PC CLI (`bridge_cli.py`) and vision test scripts used only for setup, sync, and debugging over ADB.
-> - `scripts/` — PowerShell helpers (`Sync-Accounts.ps1`, `Sync-SkinLimits.ps1`, `use-toolchain.ps1`).
+> - `forge-bot/` — PC CLI (`bridge_cli.py`) and account config template (`accounts.example.json`) used for setup, sync, and debugging over ADB.
+> - `scripts/` — PowerShell helpers (`Sync-Accounts.ps1`, `Sync-Telegram.ps1`, `Sync-SkinLimits.ps1`, `use-toolchain.ps1`).
+> - `telegram.example.json` — Template for per-device Telegram bot/group reporting config (copy to gitignored `telegram.json`).
 > - `skin_limits.json` — Skin alert & daily-report price thresholds (bundled into APK assets and hot-syncable via ADB).
-> - `app/` — Archived v0.3 prototype (GPT-5.6 / MediaProjection spike); **not** used by `fbot-bridge`.
 
 ---
 
@@ -20,10 +20,10 @@ If you are an **AI coding agent** asked to set up and start this app for a user 
 
 ### Security Rules
 - **NEVER** commit, echo, or log passwords, Garena IDs, Telegram tokens, or `shared_prefs/fbot_accounts.xml` raw secrets.
-- Real private files are gitignored: `.env`, `forge-bot/accounts.json`, `fbot-bridge/local.properties`. Always start from their `*.example*` templates.
+- Real private files are gitignored: `.env`, `forge-bot/accounts.json`, `telegram.json` (and `telegram.*.json` / `telegram-*.json`), `fbot-bridge/local.properties`. Always start from their `*.example*` templates.
 
 ### Required Inputs to Collect Before Running
-Check if `.env` and `forge-bot/accounts.json` already exist. If missing, ask the user for:
+Check if `.env`, `forge-bot/accounts.json`, and `telegram.json` already exist. If missing, ask the user for:
 
 | Input | Where it goes | Example / Notes |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ Check if `.env` and `forge-bot/accounts.json` already exist. If missing, ask the
 | JDK 17 & Android SDK paths | `.env` & `fbot-bridge/local.properties` | `sdk.dir=C:/Users/<user>/AppData/Local/Android/Sdk` |
 | Garena accounts list | `forge-bot/accounts.json` | `label` (unique, no `\|`), `name`, `garena_id`, `password`, `enabled` |
 | Feature switches | `.env` / bridge CLI | `AUTOMATION_ENABLED`, `AUTO_SELL_ARMOR` (`on`/`off`), `SKIN_SCAN_ENABLED` (`on`/`off`), `SKIN_ACCOUNT` (e.g. `acc2`) |
-| Telegram credentials *(optional)* | `.env` / `tg_set` | `TG_BOT_TOKEN`, `TG_CHAT_ID` (for alerts & Accessibility-killed warnings) |
+| Telegram bot & target group *(optional)* | `telegram.json` → `Sync-Telegram.ps1` | `bot_token`, `chat_id` (unique per group, e.g. `-100...`), optional `message_thread_id` (for Forum Topics) |
 
 ### Execution Order for Agent
 1. Inspect the connected device via ADB to detect OEM, Android API level, and screen size:
@@ -47,7 +47,7 @@ Check if `.env` and `forge-bot/accounts.json` already exist. If missing, ask the
 3. Install APK (`adb -s <SERIAL> install -r -t fbot-bridge/app/build/outputs/apk/debug/app-debug.apk`).
 4. Apply the **Universal ADB permissions** + the **OEM-specific checklist** in Section 4 based on `ro.product.manufacturer` (**Xiaomi / MIUI / HyperOS**, **Samsung / One UI**, **OPPO / Realme / OnePlus**, or **Pixel / Stock Android**). Guide the user through the exact phone menu steps for their brand.
 5. Verify `dumpsys accessibility` shows `Bound services: {Fbot Bridge}` and `Crashed services: {}`, forward TCP port (`adb -s <SERIAL> forward tcp:<FBOT_PORT> tcp:61083`), and assert `bridge_cli.py ping` returns `"service": true` (and check `"display"` scaling output).
-6. Sync `forge-bot/accounts.json`, `skin_limits.json`, Telegram credentials (if provided), and feature switches (`skin_account`, `skin_on`/`skin_off`, `auto_sell`, `schedule`).
+6. Sync `forge-bot/accounts.json`, `telegram.json` (via `scripts/Sync-Telegram.ps1 -Serial <SERIAL> -SendTest`, if configured), `skin_limits.json`, and feature switches (`skin_account`, `skin_on`/`skin_off`, `auto_sell`, `schedule`).
 7. Verify `bridge_cli.py plan` and `bridge_cli.py fstatus`, then run an initial pass (`bridge_cli.py run_all force=false`) only after confirming the user pinned their blueprints in Black Site.
 
 ---
@@ -57,7 +57,7 @@ Check if `.env` and `forge-bot/accounts.json` already exist. If missing, ask the
 ### PC (for build & initial setup only)
 - **JDK 17** (`JAVA_HOME`)
 - **Android SDK** with Compile SDK **36** and `platform-tools` (`adb`)
-- **Python 3.10+** (standard library is enough for `forge-bot/bridge_cli.py`; `forge-bot/requirements.txt` is only needed for offline vision scripts)
+- **Python 3.10+** (standard library only — used for `forge-bot/bridge_cli.py`)
 - Windows PowerShell (for `scripts/*.ps1`; on macOS/Linux you can call `gradlew`, `adb`, and `bridge_cli.py` directly)
 
 ### Android Phone
@@ -78,6 +78,7 @@ Copy the checked-in template files (their targets are already in `.gitignore`):
 ```powershell
 Copy-Item .env.example .env
 Copy-Item forge-bot\accounts.example.json forge-bot\accounts.json
+Copy-Item telegram.example.json telegram.json
 Copy-Item fbot-bridge\local.properties.example fbot-bridge\local.properties
 ```
 
@@ -86,10 +87,20 @@ Then edit each private file:
 1. **`forge-bot/accounts.json`** — add 1 or more Garena accounts:
    - `label`: short unique key without `|` (e.g. `acc1`, `acc2`). Used internally for timers and `skin_account`.
    - `name`: display name shown in the app UI and schedule plan.
-   - `garena_id` & `password`: Garena login credentials.
+   - `garena_id` & `password`: Garena login credentials (hidden on the app's main screen; editable only inside the per-account sheet).
    - `enabled`: `true` to include in automation, `false` to pause without deleting.
-2. **`fbot-bridge/local.properties`** — set `sdk.dir` to your Android SDK path (use forward slashes on Windows).
-3. **`.env`** — fill in `ADB_SERIAL` (from `adb devices`), `FBOT_PORT`, feature flags, and optional Telegram credentials.
+2. **`telegram.json`** *(separate per user / per group)* — Telegram settings are **not** hardcoded in the APK; each phone stores its own target bot & group in app-private storage:
+   - `bot_token`: token from `@BotFather` (without the `bot` prefix).
+   - `chat_id`: target user or group ID (Telegram groups start with `-`, supergroups with `-100...`).
+   - `message_thread_id`: `null` for regular groups, or the integer Topic ID if the group uses Telegram Forum Topics.
+   - `group_name`: optional local note to tell groups apart (not sent to Telegram).
+   - **Reporting to multiple groups (e.g., you + colleague):** each person keeps their own local gitignored `telegram.json` with their own `chat_id` (you may share one bot added to both groups, or create 2 separate bots). If managing 2 phones from one PC, create `telegram.me.json` and `telegram.colleague.json` (also gitignored via `telegram.*.json`) and pass `-ConfigPath` to `Sync-Telegram.ps1`.
+   - **How to find a Group `chat_id`:**
+     1. Create a bot via `@BotFather` (or reuse an existing bot), then add the bot to your target Telegram group (make sure it has permission to send messages & photos).
+     2. Send any message in the group (e.g. `/start` or `hello`), then open `https://api.telegram.org/bot<BOT_TOKEN>/getUpdates` in a browser (or forward a group message to `@RawDataBot`).
+     3. Copy `message.chat.id` (e.g. `-1001234567890`) into `telegram.json` → `chat_id`. If posting to a Forum Topic, also copy `message.message_thread_id`.
+3. **`fbot-bridge/local.properties`** — set `sdk.dir` to your Android SDK path (use forward slashes on Windows).
+4. **`.env`** — fill in `ADB_SERIAL` (from `adb devices`), `FBOT_PORT`, and feature flags.
 
 ---
 
@@ -159,7 +170,7 @@ An AI agent should read `adb -s <SERIAL> shell getprop ro.product.manufacturer` 
    adb -s <SERIAL> shell cmd appops set com.dfscan.fbotbridge 10008 allow
    ```
 2. **Accessibility (manual on phone):**
-   - Open **Fbot Bridge** → tap **1. Bật Accessibility (bắt buộc)** (or **Settings → Additional settings → Accessibility → Downloaded apps → Fbot Bridge**).
+   - Open **Fbot Bridge** → **Cài đặt** → **Quyền & Chống tắt ngầm → Accessibility Service** (or **Settings → Additional settings → Accessibility → Downloaded apps → Fbot Bridge**).
    - Enable **`Use Fbot Bridge`** *(wait out MIUI's 10s warning countdown if shown; leave `Fbot Bridge shortcut` OFF and ignore Accessibility button/menu options)*.
 3. **Background & anti-kill (CRITICAL on MIUI):**
    - **App info (`Fbot Bridge`) → Autostart = ON**.
@@ -227,7 +238,7 @@ python forge-bot\bridge_cli.py ping
 # Expected: { "id": 1, "ok": true, "service": true, "pkg": "...", "display": "2400x1080 (gốc)" }
 ```
 
-### Sync accounts & price limits
+### Sync accounts, Telegram group & price limits
 ```powershell
 # 1. Sync Garena accounts from forge-bot/accounts.json to the phone
 #    (Sync-Accounts.ps1 forwards local port 61083 -> device port 61083 by default)
@@ -235,19 +246,26 @@ python forge-bot\bridge_cli.py ping
 #    If Windows excludes port 61083 locally, use Python via $env:FBOT_PORT instead:
 #    python -c "import json,sys; sys.path.insert(0,'forge-bot'); from bridge_cli import call; print(call('set_accounts', accounts=json.load(open('forge-bot/accounts.json',encoding='utf-8-sig'))['accounts']))"
 
-# 2. Validate and sync skin_limits.json (optional if skin scan is off)
+# 2. Validate, sync & test Telegram bot/group from telegram.json
+.\scripts\Sync-Telegram.ps1 -ValidateOnly
+.\scripts\Sync-Telegram.ps1 -Serial $SERIAL -Port $env:FBOT_PORT -SendTest
+#    Managing 2 phones / 2 groups from one PC:
+#    .\scripts\Sync-Telegram.ps1 -ConfigPath .\telegram.colleague.json -Serial <COLLEAGUE_SERIAL> -SendTest
+#    (You can also edit Bot Token / Chat ID / Topic ID directly on the phone: Tab "Báo cáo" -> "Bot & Group Telegram".)
+
+# 3. Validate and sync skin_limits.json (optional if skin scan is off)
 .\scripts\Sync-SkinLimits.ps1 -ValidateOnly
 .\scripts\Sync-SkinLimits.ps1 -Serial $SERIAL
 ```
 
-### Configure Telegram & feature switches via Bridge CLI
+### Configure feature switches via Bridge CLI
 ```powershell
-# Optional: configure Telegram bot + test message
-python forge-bot\bridge_cli.py tg_set token=<TG_BOT_TOKEN> chat=<TG_CHAT_ID>
-python forge-bot\bridge_cli.py tg_test
-
 # Designate which account label runs skin scans
 python forge-bot\bridge_cli.py skin_account label=acc2
+
+# Check Telegram config status (chat ID is masked, token is never printed)
+python forge-bot\bridge_cli.py tg_status
+python forge-bot\bridge_cli.py tg_test
 
 # Turn skin market scan (+ 21:00 daily report) on or off
 python forge-bot\bridge_cli.py skin_off
@@ -267,7 +285,7 @@ python forge-bot\bridge_cli.py plan
 ## 6. In-Game Preparation & First Start
 
 1. Log into each enabled Garena account once in Delta Force, open **Black Site**, and **pin (⇈) the item you want to craft to the top of the blueprint list** in each of the 4 facilities (`Cyber Warfare`, `Workbench`, `Pharmacy`, `Armor Bench`). The bot always selects the top pinned blueprint.
-2. Start the first pass either from the phone UI (**▶ CHẠY NGAY** then **⏰ BẬT TỰ ĐỘNG**) or from PC:
+2. Start the first pass either from the phone UI (**Tổng quan → Chạy ngay**, and ensure the **Tự động đúc đồ** toggle is ON) or from PC:
    ```powershell
    python forge-bot\bridge_cli.py run_all force=false
    ```
@@ -295,7 +313,8 @@ Always ensure `adb -s <SERIAL> forward tcp:$env:FBOT_PORT tcp:61083` is active f
 | `auto_sell value=on\|off` | Enable real Auction listing or dry-run for armor |
 | `skin_on` / `skin_off` | Toggle automatic skin scanning AND 21:00 daily Telegram report together |
 | `skin_account label=acc2` | Set or query which account performs skin scans |
-| `tg_set token=... chat=...` | Save Telegram bot token & chat ID in app-private prefs |
+| `tg_set token=... chat=... [message_thread_id=...]` | Save Telegram bot token, group chat ID & optional Topic ID in app-private prefs |
+| `tg_status` | Show whether Telegram is configured (with masked chat ID & Topic ID) |
 | `tg_test` | Send a test message to Telegram |
 | `game_close` | Return to lobby/HOME and stop the background game process |
 
@@ -324,9 +343,3 @@ Always ensure `adb -s <SERIAL> forward tcp:$env:FBOT_PORT tcp:61083` is active f
   - Re-run `adb -s <SERIAL> forward tcp:$env:FBOT_PORT tcp:61083`. On Windows, ports like `62083` can fall inside Hyper-V excluded port ranges — pick another local port such as `64749` via `$env:FBOT_PORT`.
 - **Armor fails to collect (`no_obtained_armor`):**
   - Usually means the account's Stash has no free 3×4 space to receive the crafted armor. Clear stash space; the bot backs off 45 minutes and retries automatically.
-
----
-
-## Legacy Prototype (`app/`)
-
-The root Gradle module (`app/`) is an archived earlier prototype (`0.3.1`, ChatGPT OAuth + MediaProjection capture test). It is kept for reference only and is not required to build or run `fbot-bridge/`.

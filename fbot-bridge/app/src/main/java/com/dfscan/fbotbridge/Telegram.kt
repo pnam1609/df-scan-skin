@@ -40,11 +40,21 @@ object Telegram {
     fun chat(ctx: Context): String =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("tg_chat", "") ?: ""
 
-    fun setCredentials(ctx: Context, token: String, chat: String) {
+    /** Optional Telegram Forum Topic ID (0 = normal chat/group without topic). */
+    fun threadId(ctx: Context): Long =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("tg_thread", 0L).coerceAtLeast(0L)
+
+    fun setCredentials(ctx: Context, token: String, chat: String, messageThreadId: Long = 0L) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("tg_token", token.trim())
+            .putString("tg_token", token.removePrefix("bot").trim())
             .putString("tg_chat", chat.trim())
+            .putLong("tg_thread", messageThreadId.coerceAtLeast(0L))
             .commit()
+    }
+
+    fun maskedChat(ctx: Context): String {
+        val c = chat(ctx).trim()
+        return if (c.length > 5) "···${c.takeLast(4)}" else c
     }
 
     fun configured(ctx: Context): Boolean = token(ctx).isNotBlank() && chat(ctx).isNotBlank()
@@ -154,9 +164,11 @@ object Telegram {
 
     /** Send the small notification first; maxAttempts=1 leaves retries to the durable worker. */
     fun sendTextDetailed(ctx: Context, text: String, maxAttempts: Int = 4): SendResult {
-        val t = token(ctx); val c = chat(ctx)
+        val t = token(ctx); val c = chat(ctx); val thread = threadId(ctx)
         if (t.isBlank() || c.isBlank() || text.isBlank()) return SendResult(Outcome.FAILED, reason = "invalid_configuration")
+        val threadParam = if (thread > 0L) "&message_thread_id=$thread" else ""
         val body = ("chat_id=" + java.net.URLEncoder.encode(c, "UTF-8") +
+            threadParam +
             "&disable_web_page_preview=true&text=" + java.net.URLEncoder.encode(text, "UTF-8"))
             .toByteArray(Charsets.UTF_8)
         val result = postWithRetry(ctx, "$API$t/sendMessage", "sendMessage", body, "application/x-www-form-urlencoded", maxAttempts)
@@ -198,13 +210,17 @@ object Telegram {
 
     /** Return uncertainty separately so alert callers can retain their durable delivery reservation. */
     fun sendPhotoDetailed(ctx: Context, png: ByteArray, caption: String): SendResult {
-        val t = token(ctx); val c = chat(ctx)
+        val t = token(ctx); val c = chat(ctx); val thread = threadId(ctx)
         if (t.isBlank() || c.isBlank() || png.isEmpty()) return SendResult(Outcome.FAILED, reason = "invalid_configuration")
         val boundary = "----dsh" + System.currentTimeMillis()
         val out = ByteArrayOutputStream()
         fun part(s: String) = out.write(s.toByteArray(Charsets.UTF_8))
         part("--$boundary\r\n")
         part("Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n$c\r\n")
+        if (thread > 0L) {
+            part("--$boundary\r\n")
+            part("Content-Disposition: form-data; name=\"message_thread_id\"\r\n\r\n$thread\r\n")
+        }
         part("--$boundary\r\n")
         part("Content-Disposition: form-data; name=\"caption\"\r\n\r\n$caption\r\n")
         part("--$boundary\r\n")

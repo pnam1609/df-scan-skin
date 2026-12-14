@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="vn.dfscanskin.app.platform.capture.CaptureProjectionServiceAndroidTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-10-27T17:24:34.905Z" hostname="LUCIFER" time="1.708">
-  <properties/>
-  <testcase name="serviceCanBeCreatedAndDestroyedBeforeCaptureConsent" classname="vn.dfscanskin.app.platform.capture.CaptureProjectionServiceAndroidTest" time="1.708"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[[Robolectric] WARN: Android SDK 36 requires Java 21 (have Java 17). Tests won't be run on SDK 36 unless explicitly requested.
-[Robolectric] WARN: Android SDK 37 requires Java 21 (have Java 17). Tests won't be run on SDK 37 unless explicitly requested.
-]]></system-err>
-</testsuite>

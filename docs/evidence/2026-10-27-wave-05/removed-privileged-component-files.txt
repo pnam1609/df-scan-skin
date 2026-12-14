@@ -1,3 +1,0 @@
-app\src\main\java\vn\dfscanskin\app\platform\capture\ForegroundWindowObserverService.kt
-app\src\main\res\values\strings.xml
-app\src\main\res\xml\foreground_window_observer.xml

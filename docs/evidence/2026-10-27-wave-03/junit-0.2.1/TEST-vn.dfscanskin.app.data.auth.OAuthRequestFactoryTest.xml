@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="vn.dfscanskin.app.data.auth.OAuthRequestFactoryTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-10-27T15:07:32.857Z" hostname="LUCIFER" time="0.001">
-  <properties/>
-  <testcase name="callbackParserRejectsDuplicateStateAndReadsEncodedValues" classname="vn.dfscanskin.app.data.auth.OAuthRequestFactoryTest" time="0.0"/>
-  <testcase name="returningRegistrationUsesIssuedIdAndNeverDynamicRegistrationHints" classname="vn.dfscanskin.app.data.auth.OAuthRequestFactoryTest" time="0.0"/>
-  <testcase name="createsFreshAttemptAndCorrectRegistrationRequest" classname="vn.dfscanskin.app.data.auth.OAuthRequestFactoryTest" time="0.0"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

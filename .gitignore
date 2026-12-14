@@ -26,6 +26,8 @@ secrets.json
 secrets.properties
 credentials.json
 telegram.json
+telegram.*.json
+telegram-*.json
 .env
 .env.*
 !.env.example

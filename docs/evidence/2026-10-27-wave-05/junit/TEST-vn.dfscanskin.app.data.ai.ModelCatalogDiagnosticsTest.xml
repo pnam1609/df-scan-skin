@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="vn.dfscanskin.app.data.ai.ModelCatalogDiagnosticsTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-10-27T15:55:45.234Z" hostname="LUCIFER" time="0.011">
-  <properties/>
-  <testcase name="writesOnlyBoundedPublicCatalogFieldsAndReplacesPreviousSnapshot" classname="vn.dfscanskin.app.data.ai.ModelCatalogDiagnosticsTest" time="0.005"/>
-  <testcase name="rejectsCorruptAndOversizedSnapshotsBeforeUnboundedRead" classname="vn.dfscanskin.app.data.ai.ModelCatalogDiagnosticsTest" time="0.003"/>
-  <testcase name="rejectsCatalogsThatExceedModelOrFieldBounds" classname="vn.dfscanskin.app.data.ai.ModelCatalogDiagnosticsTest" time="0.002"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>
