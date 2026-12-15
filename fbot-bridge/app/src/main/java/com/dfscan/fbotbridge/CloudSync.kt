@@ -385,6 +385,7 @@ object CloudSync {
             c.readTimeout = readMs
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("User-Agent", "FbotBridge-Android/1.0")
             c.setRequestProperty("X-Device-Token", deviceToken)
             val bytes = jsonBody.toByteArray(Charsets.UTF_8)
             c.setFixedLengthStreamingMode(bytes.size)

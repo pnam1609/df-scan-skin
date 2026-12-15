@@ -360,6 +360,13 @@ npm run deploy
 Pop-Location
 ```
 
+#### Automatic Deploy via GitHub Actions (Public Repo Safe)
+A workflow is included at `.github/workflows/deploy-cloud.yml` that automatically builds `web-ui/`, compiles Rust `web-api/` to WASM, applies D1 remote migrations, and deploys to Cloudflare Workers on pushes to `master`/`main`/`develop` (or manual **Run workflow**). To activate it in your GitHub repository:
+1. Create a scoped Cloudflare API Token (**My Profile → API Tokens → Create Token**) with permissions: **Account → Workers Scripts: Edit**, **Account → D1: Edit**, **Account → Account Settings: Read**.
+2. In GitHub (**Settings → Secrets and variables → Actions → New repository secret**), add:
+   - `CLOUDFLARE_API_TOKEN` = the scoped API token above (never commit it to code!)
+   - `CLOUDFLARE_ACCOUNT_ID` = your Cloudflare Account ID
+
 For **local testing** without touching Cloudflare production:
 ```powershell
 Push-Location web-api
