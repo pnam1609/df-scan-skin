@@ -409,9 +409,11 @@ class MainActivity : Activity() {
             setOnClickListener {
                 if (AccountsStore.automationEnabled(this@MainActivity)) {
                     ForgeScheduler.cancel(this@MainActivity)
+                    CloudSync.syncAsync(applicationContext, localOverride = true)
                     showFeedback("Đã tắt tự động — báo thức đã hủy")
                 } else {
                     ForgeScheduler.enable(this@MainActivity)
+                    CloudSync.syncAsync(applicationContext, localOverride = true)
                     showFeedback("Đã bật tự động — app sẽ tự đánh thức khi lò xong")
                 }
             }
@@ -477,6 +479,7 @@ class MainActivity : Activity() {
         ) {
             ForgeScheduler.cancel(this)
             BridgeService.instance?.engine?.stopRequested = true
+            CloudSync.syncAsync(applicationContext, localOverride = true)
             showFeedback("Đã dừng bot và hủy báo thức tự động")
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -708,10 +711,11 @@ class MainActivity : Activity() {
                 marginEnd = dp(this@MainActivity, 4)
             }
         })
+        val webTag = if (acc.webSyncEnabled && acc.webUsername.isNotBlank()) " · @${acc.webUsername}" else ""
         val credStatus = when {
-            !hasCreds -> "${acc.label} · Thiếu đăng nhập"
-            !acc.enabled -> "${acc.label} · Đã tắt · Đã lưu đăng nhập"
-            else -> "${acc.label} · Đã lưu đăng nhập"
+            !hasCreds -> "${acc.label} · Thiếu đăng nhập$webTag"
+            !acc.enabled -> "${acc.label} · Đã tắt$webTag"
+            else -> "${acc.label} · Đã lưu đăng nhập$webTag"
         }
         subRow.addView(UiTheme.text(this, credStatus, 11f, if (hasCreds) UiTheme.TEXT_MUTED else UiTheme.STATUS_DANGER_TEXT))
         metaCol.addView(subRow)
@@ -845,6 +849,7 @@ class MainActivity : Activity() {
             ) {
                 AccountsStore.clearAccountPause(this, acc.label)
                 ForgeScheduler.scheduleNext(this)
+                CloudSync.syncAsync(applicationContext, localOverride = true)
                 showFeedback("Đã bật lại ${acc.displayName}")
             }
             banner.addView(resumeBtn)
@@ -903,7 +908,7 @@ class MainActivity : Activity() {
     }
 
     // =========================================================================
-    // SCREEN 02: EDIT / ADD ACCOUNT BOTTOM SHEET (Safe Credential Modal)
+    // SCREEN 02: EDIT / ADD ACCOUNT BOTTOM SHEET (Dual-Section: Local Game + Cloud Web)
     // =========================================================================
 
     private fun showAccountSheet(existing: AccountsStore.Account?) {
@@ -911,9 +916,11 @@ class MainActivity : Activity() {
         val isEdit = existing != null
         val accountsNow = AccountsStore.load(this)
         val pause = existing?.let { AccountsStore.accountPauses(this)[it.label] }
+        val cloudReady = AccountsStore.cloudConfigured(this)
         var enabledVal = existing?.enabled ?: true
         var isSkinAccVal = existing?.label == AccountsStore.skinAccount(this)
-        var passwordVisible = false
+        var webSyncVal = existing?.webSyncEnabled ?: false
+        var webRoleVal = if (existing?.webRole == "admin") "admin" else "member"
         var clearPauseRequested = false
 
         val wrapper = FrameLayout(this).apply {
@@ -952,7 +959,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(this@MainActivity, 12) }
+            ).apply { bottomMargin = dp(this@MainActivity, 14) }
         }
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -961,7 +968,7 @@ class MainActivity : Activity() {
         titleCol.addView(UiTheme.text(this, if (isEdit) "Chỉnh sửa tài khoản" else "Thêm tài khoản mới", 18f, UiTheme.TEXT_PRIMARY, bold = true))
         titleCol.addView(UiTheme.text(
             this,
-            if (isEdit) "${existing!!.label} · ${existing.displayName}" else "Điền thông tin đăng nhập Garena",
+            if (isEdit) "${existing!!.label} · ${existing.displayName}" else "Cấu hình Game Garena & tùy chọn đăng nhập Web",
             11.5f, UiTheme.TEXT_SECONDARY
         ).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -982,39 +989,32 @@ class MainActivity : Activity() {
         head.addView(closeBtn)
         sheet.addView(head)
 
-        // Privacy notice box
-        val notice = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = UiTheme.roundedBg(this@MainActivity, UiTheme.BRAND_PRIMARY_BG, 10f, UiTheme.BRAND_PRIMARY_BORDER, 1f)
-            setPadding(dp(this@MainActivity, 12), dp(this@MainActivity, 10), dp(this@MainActivity, 12), dp(this@MainActivity, 10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(this@MainActivity, 12) }
-        }
-        notice.addView(VectorIconView(this, IconKind.LOCK, UiTheme.BRAND_PRIMARY, 15).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 15), dp(this@MainActivity, 15)).apply {
-                marginEnd = dp(this@MainActivity, 8)
+        fun addSectionHeader(container: LinearLayout, title: String, badgeText: String, badgeBg: Int, badgeBorder: Int, badgeFg: Int) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(this@MainActivity, 8) }
             }
-        })
-        notice.addView(UiTheme.text(
-            this,
-            "Mật khẩu được ẩn hoàn toàn trên màn hình chính và chỉ chỉnh sửa tại đây.",
-            11.5f, UiTheme.BRAND_PRIMARY
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        sheet.addView(notice)
+            row.addView(UiTheme.text(this, title, 11.5f, UiTheme.TEXT_SECONDARY, bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(UiTheme.statusBadge(this, badgeText, badgeBg, badgeBorder, badgeFg))
+            container.addView(row)
+        }
 
         fun addInputField(
+            container: LinearLayout,
             label: String,
             initial: String,
             hint: String,
             helper: String? = null,
             isPassword: Boolean = false
         ): EditText {
-            sheet.addView(UiTheme.text(this, label, 11.5f, UiTheme.TEXT_SECONDARY, bold = true).apply {
+            var fieldVisible = false
+            container.addView(UiTheme.text(this, label, 11.5f, UiTheme.TEXT_SECONDARY, bold = true).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1056,24 +1056,24 @@ class MainActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 34), dp(this@MainActivity, 34))
                     addView(eyeIcon)
                     setOnClickListener {
-                        passwordVisible = !passwordVisible
+                        fieldVisible = !fieldVisible
                         val sel = edit.selectionEnd.coerceAtLeast(0)
-                        edit.inputType = if (passwordVisible) {
+                        edit.inputType = if (fieldVisible) {
                             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                         } else {
                             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                         }
                         edit.typeface = android.graphics.Typeface.SANS_SERIF
                         edit.setSelection(minOf(sel, edit.text.length))
-                        eyeIcon.kind = if (passwordVisible) IconKind.EYE else IconKind.EYE_OFF
+                        eyeIcon.kind = if (fieldVisible) IconKind.EYE else IconKind.EYE_OFF
                         eyeIcon.invalidate()
                     }
                 }
                 box.addView(eyeBtn)
             }
-            sheet.addView(box)
+            container.addView(box)
             if (helper != null) {
-                sheet.addView(UiTheme.text(this, helper, 11f, UiTheme.TEXT_MUTED).apply {
+                container.addView(UiTheme.text(this, helper, 11f, UiTheme.TEXT_MUTED).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1083,26 +1083,26 @@ class MainActivity : Activity() {
             return edit
         }
 
-        val defaultLabel = existing?.label ?: "acc${accountsNow.size + 1}"
-        val etLabel = addInputField("Mã tài khoản (Label)", defaultLabel, "vd: acc1", "Dùng làm khóa lưu timer 4 lò chế đồ")
-        val etName = addInputField("Tên hiển thị", existing?.name ?: "", "vd: T1Lucifer")
-        val etId = addInputField("Garena ID / Email", existing?.garenaId ?: "", "Nhập email hoặc Garena ID")
-        val etPw = addInputField(
-            "Mật khẩu",
-            "",
-            if (isEdit && existing!!.password.isNotBlank()) "••••••••••••" else "Nhập mật khẩu Garena",
-            if (isEdit) "Để trống nếu giữ nguyên mật khẩu hiện tại" else null,
-            isPassword = true
+        // ---- SECTION 1: LOCAL GARENA GAME ACCOUNT ----
+        addSectionHeader(
+            sheet,
+            "1. TÀI KHOẢN GAME GARENA",
+            "Chỉ lưu máy này",
+            UiTheme.STATUS_ACTIVE_BG, UiTheme.STATUS_ACTIVE_BORDER, UiTheme.STATUS_ACTIVE_TEXT
         )
 
-        val errLabel = UiTheme.text(this, "", 11.5f, UiTheme.STATUS_DANGER_TEXT).apply {
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(this@MainActivity, 8) }
-        }
-        sheet.addView(errLabel)
+        val defaultLabel = existing?.label ?: "acc${accountsNow.size + 1}"
+        val etLabel = addInputField(sheet, "Mã tài khoản (Label)", defaultLabel, "vd: acc1", "Khóa định danh lưu timer 4 lò chế đồ")
+        val etName = addInputField(sheet, "Tên hiển thị", existing?.name ?: "", "vd: T1Lucifer")
+        val etId = addInputField(sheet, "Garena ID / Email", existing?.garenaId ?: "", "Nhập email hoặc Garena ID")
+        val etPw = addInputField(
+            sheet,
+            "Mật khẩu Garena",
+            "",
+            if (isEdit && existing!!.password.isNotBlank()) "••••••••••••" else "Nhập mật khẩu Garena",
+            if (isEdit) "Lưu riêng trên máy này (không gửi Cloud). Để trống nếu giữ nguyên." else "Lưu riêng trên máy này, KHÔNG gửi lên server.",
+            isPassword = true
+        )
 
         // Account State Controls Card inside sheet
         val ctrlCard = LinearLayout(this).apply {
@@ -1112,7 +1112,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(this@MainActivity, 14) }
+            ).apply { bottomMargin = dp(this@MainActivity, 16) }
         }
 
         val enToggle = TogglePillView(this, if (enabledVal) ToggleState.ON else ToggleState.OFF)
@@ -1160,6 +1160,163 @@ class MainActivity : Activity() {
         }
         sheet.addView(ctrlCard)
 
+        // ---- SECTION 2: CLOUD WEB LOGIN ACCOUNT ----
+        addSectionHeader(
+            sheet,
+            "2. TÀI KHOẢN ĐĂNG NHẬP WEB",
+            "Sync Cloudflare D1",
+            UiTheme.BRAND_PRIMARY_BG, UiTheme.BRAND_PRIMARY_BORDER, UiTheme.BRAND_PRIMARY
+        )
+
+        val webCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiTheme.roundedBg(
+                this@MainActivity,
+                UiTheme.BG_SURFACE_ALT,
+                12f,
+                if (webSyncVal) UiTheme.BRAND_PRIMARY_BORDER else UiTheme.BORDER_SUBTLE,
+                1f
+            )
+            setPadding(dp(this@MainActivity, 12), dp(this@MainActivity, 10), dp(this@MainActivity, 12), dp(this@MainActivity, 12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@MainActivity, 12) }
+        }
+
+        val webFieldsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (webSyncVal) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val webToggle = TogglePillView(this, if (webSyncVal) ToggleState.ON else ToggleState.OFF)
+        webToggle.setOnClickListener {
+            webSyncVal = !webSyncVal
+            webToggle.state = if (webSyncVal) ToggleState.ON else ToggleState.OFF
+            webFieldsBox.visibility = if (webSyncVal) View.VISIBLE else View.GONE
+            webCard.background = UiTheme.roundedBg(
+                this@MainActivity,
+                UiTheme.BG_SURFACE_ALT,
+                12f,
+                if (webSyncVal) UiTheme.BRAND_PRIMARY_BORDER else UiTheme.BORDER_SUBTLE,
+                1f
+            )
+        }
+        webCard.addView(buildSwitchRow(
+            "Đồng bộ lên Server để đăng nhập Web",
+            if (cloudReady) "Cho phép người dùng tự bật/tắt acc này trên Website" else "Chưa bật Cloud Sync trong Cài đặt (sẽ lưu sẵn cấu hình)",
+            webToggle
+        ))
+
+        webFieldsBox.addView(UiTheme.divider(this, 10))
+        webFieldsBox.addView(UiTheme.text(
+            this,
+            "Mật khẩu Web độc lập với Garena và chỉ lưu dạng băm (PBKDF2) trên D1. Người dùng có thể tự đổi sau khi đăng nhập.",
+            11f, UiTheme.BRAND_PRIMARY
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@MainActivity, 10) }
+        })
+
+        val etWebUser = addInputField(
+            webFieldsBox,
+            "Username Web",
+            existing?.webUsername?.ifBlank { defaultLabel } ?: defaultLabel,
+            "vd: colleague_1",
+            "3–32 ký tự: chữ thường, số, dấu chấm, _ hoặc -"
+        )
+        val hasExistingWeb = isEdit && existing!!.webSyncEnabled && existing.webUsername.isNotBlank()
+        val etWebPw = addInputField(
+            webFieldsBox,
+            "Mật khẩu Web (Hash PBKDF2)",
+            "",
+            if (hasExistingWeb) "••••••••••••" else "Tối thiểu 8 ký tự (khác mật khẩu Garena)",
+            if (hasExistingWeb) "Để trống nếu giữ nguyên mật khẩu Web hiện tại" else null,
+            isPassword = true
+        )
+
+        webFieldsBox.addView(UiTheme.text(this, "Vai trò trên Website (Role)", 11.5f, UiTheme.TEXT_SECONDARY, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@MainActivity, 6) }
+        })
+
+        val roleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        lateinit var memberRoleBtn: LinearLayout
+        lateinit var memberRoleTxt: TextView
+        lateinit var adminRoleBtn: LinearLayout
+        lateinit var adminRoleTxt: TextView
+
+        fun refreshRolePills() {
+            val isAdm = webRoleVal == "admin"
+            memberRoleBtn.background = UiTheme.roundedBg(
+                this,
+                if (!isAdm) UiTheme.BRAND_PRIMARY_BG else UiTheme.BG_SURFACE,
+                10f,
+                if (!isAdm) UiTheme.BRAND_PRIMARY_BORDER else UiTheme.BORDER_SUBTLE,
+                1f
+            )
+            memberRoleTxt.setTextColor(if (!isAdm) UiTheme.BRAND_PRIMARY else UiTheme.TEXT_SECONDARY)
+            adminRoleBtn.background = UiTheme.roundedBg(
+                this,
+                if (isAdm) UiTheme.BRAND_PRIMARY_BG else UiTheme.BG_SURFACE,
+                10f,
+                if (isAdm) UiTheme.BRAND_PRIMARY_BORDER else UiTheme.BORDER_SUBTLE,
+                1f
+            )
+            adminRoleTxt.setTextColor(if (isAdm) UiTheme.BRAND_PRIMARY else UiTheme.TEXT_SECONDARY)
+        }
+
+        memberRoleTxt = UiTheme.text(this, "Member (chỉ acc này)", 12f, UiTheme.BRAND_PRIMARY, bold = true)
+        memberRoleBtn = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            isClickable = true
+            setPadding(dp(this@MainActivity, 10), dp(this@MainActivity, 10), dp(this@MainActivity, 10), dp(this@MainActivity, 10))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(this@MainActivity, 8)
+            }
+            addView(memberRoleTxt)
+            setOnClickListener { webRoleVal = "member"; refreshRolePills() }
+        }
+        adminRoleTxt = UiTheme.text(this, "Admin (tất cả)", 12f, UiTheme.TEXT_SECONDARY, bold = true)
+        adminRoleBtn = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            isClickable = true
+            setPadding(dp(this@MainActivity, 10), dp(this@MainActivity, 10), dp(this@MainActivity, 10), dp(this@MainActivity, 10))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(adminRoleTxt)
+            setOnClickListener { webRoleVal = "admin"; refreshRolePills() }
+        }
+        roleRow.addView(memberRoleBtn)
+        roleRow.addView(adminRoleBtn)
+        refreshRolePills()
+        webFieldsBox.addView(roleRow)
+
+        webCard.addView(webFieldsBox)
+        sheet.addView(webCard)
+
+        val errLabel = UiTheme.text(this, "", 11.5f, UiTheme.STATUS_DANGER_TEXT).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@MainActivity, 8) }
+        }
+        sheet.addView(errLabel)
+
         // Sticky Footer Buttons
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1179,7 +1336,8 @@ class MainActivity : Activity() {
             }
         })
         actions.addView(UiTheme.actionButton(
-            this, if (isEdit) "Lưu thay đổi" else "Thêm tài khoản",
+            this,
+            if (cloudReady) "Lưu & Sync" else if (isEdit) "Lưu thay đổi" else "Thêm tài khoản",
             UiTheme.STATUS_ACTIVE, UiTheme.STATUS_ACTIVE, UiTheme.TEXT_ON_ACCENT
         ) {
             val newLabel = etLabel.text.toString().trim()
@@ -1187,9 +1345,11 @@ class MainActivity : Activity() {
             val newId = etId.text.toString().trim()
             val typedPw = etPw.text.toString().trim()
             val finalPw = if (typedPw.isNotBlank()) typedPw else (existing?.password ?: "")
+            val newWebUser = etWebUser.text.toString().trim().lowercase(Locale.ROOT)
+            val typedWebPw = etWebPw.text.toString()
 
-            if (newLabel.isBlank()) {
-                errLabel.text = "Mã tài khoản không được để trống."
+            if (newLabel.isBlank() || newLabel.contains('|')) {
+                errLabel.text = "Mã tài khoản không được trống hoặc chứa ký tự '|'."
                 errLabel.visibility = View.VISIBLE
                 return@actionButton
             }
@@ -1202,7 +1362,35 @@ class MainActivity : Activity() {
                 errLabel.visibility = View.VISIBLE
                 return@actionButton
             }
-            val updated = AccountsStore.Account(newLabel, newId, finalPw, enabledVal, newName)
+            if (webSyncVal) {
+                if (!Regex("^[a-z0-9._-]{3,32}$").matches(newWebUser)) {
+                    errLabel.text = "Username Web phải dài 3–32 ký tự (chữ thường, số, ., _, -)."
+                    errLabel.visibility = View.VISIBLE
+                    return@actionButton
+                }
+                val isNewWebIdentity = !hasExistingWeb || existing?.webUsername != newWebUser
+                if (typedWebPw.isNotBlank() && typedWebPw.length < 8) {
+                    errLabel.text = "Mật khẩu Web phải có ít nhất 8 ký tự."
+                    errLabel.visibility = View.VISIBLE
+                    return@actionButton
+                }
+                if (cloudReady && isNewWebIdentity && typedWebPw.length < 8) {
+                    errLabel.text = "Nhập mật khẩu Web tối thiểu 8 ký tự để tạo user mới trên Server."
+                    errLabel.visibility = View.VISIBLE
+                    return@actionButton
+                }
+            }
+
+            val updated = AccountsStore.Account(
+                label = newLabel,
+                garenaId = newId,
+                password = finalPw,
+                enabled = enabledVal,
+                name = newName,
+                webSyncEnabled = webSyncVal,
+                webUsername = if (webSyncVal) newWebUser else "",
+                webRole = if (webSyncVal) webRoleVal else "member"
+            )
             if (isEdit) {
                 val idx = current.indexOfFirst { it.label == existing!!.label }
                 if (idx >= 0) current[idx] = updated else current.add(updated)
@@ -1213,13 +1401,31 @@ class MainActivity : Activity() {
             if (isSkinAccVal) {
                 AccountsStore.setSkinAccount(this, newLabel)
             }
-            if (clearPauseRequested || (isEdit && !existing!!.enabled && enabledVal)) {
+            val shouldClearPause = clearPauseRequested || (isEdit && !existing!!.enabled && enabledVal)
+            if (shouldClearPause) {
                 AccountsStore.clearAccountPause(this, newLabel)
             }
             stopRunIfActiveDisabled(current)
             ForgeScheduler.scheduleNext(this)
             dialog.dismiss()
-            showFeedback("Đã lưu tài khoản ${updated.displayName}")
+
+            if (cloudReady) {
+                showFeedback("Đã lưu ${updated.displayName} · Đang đồng bộ Cloud...")
+                val appCtx = applicationContext
+                val pwToSync = typedWebPw.ifBlank { null }
+                Thread {
+                    val res = CloudSync.upsertAccount(appCtx, updated, shouldClearPause, pwToSync)
+                    runOnUiThread {
+                        if (res.ok) {
+                            showFeedback("Đã lưu ${updated.displayName} · ${res.detail}")
+                        } else {
+                            showFeedback("Đã lưu trên máy (Cloud lỗi: ${res.detail})")
+                        }
+                    }
+                }.apply { isDaemon = true; start() }
+            } else {
+                showFeedback("Đã lưu tài khoản ${updated.displayName}")
+            }
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -1257,6 +1463,11 @@ class MainActivity : Activity() {
         val skinFav = prefs.getBoolean("skin_add_favorites", false)
         val groupMin = AccountsStore.groupWindowMs(this) / 60_000L
         val durs = AccountsStore.durations(this)
+        val cloudOn = AccountsStore.cloudEnabled(this)
+        val cloudCfg = AccountsStore.cloudConfigured(this)
+        val cloudUrl = AccountsStore.cloudUrl(this)
+        val cloudLast = AccountsStore.cloudLastSyncAt(this)
+        val cloudErr = AccountsStore.cloudLastError(this)
         val overlayOk = Settings.canDrawOverlays(this)
         val alarmOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
@@ -1265,7 +1476,10 @@ class MainActivity : Activity() {
             (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
         } catch (_: Exception) { false }
 
-        val fp = listOf(svcOn, autoSell, skinOn, skinAcc, skinFav, groupMin, durs.hashCode(), overlayOk, alarmOk, batteryOk).joinToString("|")
+        val fp = listOf(
+            svcOn, autoSell, skinOn, skinAcc, skinFav, groupMin, durs.hashCode(),
+            cloudOn, cloudCfg, cloudUrl, cloudLast, cloudErr, overlayOk, alarmOk, batteryOk
+        ).joinToString("|")
         if (!force && fp == lastSettingsFingerprint) return
         lastSettingsFingerprint = fp
 
@@ -1277,6 +1491,7 @@ class MainActivity : Activity() {
         val sellToggle = TogglePillView(this, if (autoSell) ToggleState.ON else ToggleState.OFF).apply {
             setOnClickListener {
                 prefs.edit().putBoolean("auto_sell", !autoSell).apply()
+                CloudSync.syncAsync(applicationContext, localOverride = true)
                 refreshAll(force = true)
             }
         }
@@ -1293,6 +1508,7 @@ class MainActivity : Activity() {
                 AccountsStore.setSkinEnabled(this@MainActivity, next)
                 ReportScheduler.scheduleNext(this@MainActivity)
                 ForgeScheduler.scheduleNext(this@MainActivity)
+                CloudSync.syncAsync(applicationContext, localOverride = true)
                 refreshAll(force = true)
             }
         }
@@ -1308,6 +1524,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 if (!skinOn) return@setOnClickListener
                 prefs.edit().putBoolean("skin_add_favorites", !skinFav).apply()
+                CloudSync.syncAsync(applicationContext, localOverride = true)
                 refreshAll(force = true)
             }
         }
@@ -1331,6 +1548,20 @@ class MainActivity : Activity() {
             "Thời gian đúc ước lượng",
             durSummary,
             buildValuePill("Sửa") { showDurationsDialog(durs) }
+        ))
+
+        autoCard.addView(UiTheme.divider(this, 10))
+        val cloudSubtitle = when {
+            !cloudOn -> "Đang tắt · Chạm để kết nối Website Cloudflare"
+            !cloudCfg -> "Thiếu Cloud URL hoặc Device Token"
+            cloudErr.isNotBlank() -> "Lỗi sync: ${cloudErr.take(55)}"
+            cloudLast > 0L -> "Cloudflare D1 · Đồng bộ ${formatTimeShort(cloudLast, System.currentTimeMillis())}"
+            else -> "Đã cấu hình · Chờ đồng bộ lần đầu"
+        }
+        autoCard.addView(buildSwitchRow(
+            "Đồng bộ Website (Cloud)",
+            cloudSubtitle,
+            buildValuePill(if (cloudCfg) "Cấu hình" else "Kết nối") { showCloudSyncSheet() }
         ))
 
         // Section 2: Quyền & Chống tắt ngầm
@@ -1891,6 +2122,282 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+    private fun showCloudSyncSheet() {
+        val dialog = Dialog(this, R.style.Theme_FbotSheetDialog)
+        val existingUrl = AccountsStore.cloudUrl(this)
+        val existingToken = AccountsStore.cloudDeviceToken(this)
+        var enabledVal = AccountsStore.cloudEnabled(this) || existingUrl.isBlank()
+        var tokenVisible = false
+        var syncing = false
+
+        val wrapper = FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setOnClickListener { dialog.dismiss() }
+        }
+        val scroll = ScrollView(this).apply {
+            background = UiTheme.topRoundedBg(this@MainActivity, UiTheme.BG_SURFACE, 24f, UiTheme.BORDER_STRONG)
+            isClickable = true
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(this@MainActivity, 20), dp(this@MainActivity, 10), dp(this@MainActivity, 20), dp(this@MainActivity, 28))
+        }
+
+        // Drag handle
+        sheet.addView(View(this).apply {
+            background = UiTheme.roundedBg(this@MainActivity, UiTheme.BORDER_STRONG, 999f)
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 40), dp(this@MainActivity, 4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(this@MainActivity, 14)
+            }
+        })
+
+        // Header
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(this@MainActivity, 12)
+            }
+        }
+        val headTxt = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(UiTheme.text(this@MainActivity, "Đồng bộ Website (Cloud)", 18f, UiTheme.TEXT_PRIMARY, bold = true))
+            addView(UiTheme.text(this@MainActivity, "Kết nối Cloudflare Workers + D1 để điều khiển từ xa", 11.5f, UiTheme.TEXT_SECONDARY).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(this@MainActivity, 2)
+                }
+            })
+        }
+        head.addView(headTxt)
+        head.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = UiTheme.circleBg(this@MainActivity, UiTheme.BG_SURFACE_ALT)
+            isClickable = true
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 32), dp(this@MainActivity, 32))
+            addView(VectorIconView(this@MainActivity, IconKind.CLOSE, UiTheme.TEXT_SECONDARY, 16))
+            setOnClickListener { dialog.dismiss() }
+        })
+        sheet.addView(head)
+
+        // Security Info Box
+        val info = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiTheme.roundedBg(this@MainActivity, UiTheme.BRAND_PRIMARY_BG, 10f, UiTheme.BRAND_PRIMARY_BORDER, 1f)
+            setPadding(dp(this@MainActivity, 12), dp(this@MainActivity, 10), dp(this@MainActivity, 12), dp(this@MainActivity, 10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(this@MainActivity, 12)
+            }
+            addView(VectorIconView(this@MainActivity, IconKind.CLOUD, UiTheme.BRAND_PRIMARY, 16).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 16), dp(this@MainActivity, 16)).apply {
+                    marginEnd = dp(this@MainActivity, 8)
+                }
+            })
+            addView(UiTheme.text(this@MainActivity, "Chỉ đồng bộ trạng thái bật/tắt, timer 4 lò và tài khoản Web. Mật khẩu Garena & Telegram Token KHÔNG bao giờ rời khỏi điện thoại.", 11.5f, UiTheme.BRAND_PRIMARY).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+        }
+        sheet.addView(info)
+
+        // Enable toggle card
+        val toggleBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiTheme.roundedBg(this@MainActivity, UiTheme.BG_SURFACE_ALT, 12f, UiTheme.BORDER_SUBTLE, 1f)
+            setPadding(dp(this@MainActivity, 12), dp(this@MainActivity, 10), dp(this@MainActivity, 12), dp(this@MainActivity, 10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(this@MainActivity, 12)
+            }
+        }
+        val enPill = TogglePillView(this, if (enabledVal) ToggleState.ON else ToggleState.OFF)
+        enPill.setOnClickListener {
+            enabledVal = !enabledVal
+            enPill.state = if (enabledVal) ToggleState.ON else ToggleState.OFF
+        }
+        toggleBox.addView(buildSwitchRow("Bật đồng bộ Cloud 2 chiều", "Tự đồng bộ mỗi 60 giây, trước khi chạy & sau khi đổi cài đặt", enPill))
+        sheet.addView(toggleBox)
+
+        fun addField(label: String, initial: String, hint: String, helper: String?, isSecret: Boolean = false): EditText {
+            sheet.addView(UiTheme.text(this, label, 11.5f, UiTheme.TEXT_SECONDARY, bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(this@MainActivity, 5)
+                }
+            })
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = UiTheme.roundedBg(this@MainActivity, UiTheme.BG_SURFACE_ALT, 10f, UiTheme.BORDER_SUBTLE, 1f)
+                setPadding(dp(this@MainActivity, 12), dp(this@MainActivity, 2), dp(this@MainActivity, 10), dp(this@MainActivity, 2))
+                minimumHeight = dp(this@MainActivity, 44)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(this@MainActivity, if (helper != null) 4 else 10)
+                }
+            }
+            val edit = EditText(this).apply {
+                setText(initial)
+                this.hint = hint
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextColor(UiTheme.TEXT_PRIMARY)
+                setHintTextColor(UiTheme.TEXT_MUTED)
+                background = null
+                isSingleLine = true
+                inputType = if (isSecret) {
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                } else {
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                }
+                typeface = android.graphics.Typeface.SANS_SERIF
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            box.addView(edit)
+            if (isSecret) {
+                val eyeIc = VectorIconView(this, IconKind.EYE_OFF, UiTheme.TEXT_SECONDARY, 18)
+                box.addView(LinearLayout(this).apply {
+                    gravity = Gravity.CENTER
+                    isClickable = true
+                    layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 34), dp(this@MainActivity, 34))
+                    addView(eyeIc)
+                    setOnClickListener {
+                        tokenVisible = !tokenVisible
+                        val sel = edit.selectionEnd.coerceAtLeast(0)
+                        edit.inputType = if (tokenVisible) {
+                            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                        } else {
+                            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        }
+                        edit.typeface = android.graphics.Typeface.SANS_SERIF
+                        edit.setSelection(minOf(sel, edit.text.length))
+                        eyeIc.kind = if (tokenVisible) IconKind.EYE else IconKind.EYE_OFF
+                        eyeIc.invalidate()
+                    }
+                })
+            }
+            sheet.addView(box)
+            if (helper != null) {
+                sheet.addView(UiTheme.text(this, helper, 11f, UiTheme.TEXT_MUTED).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(this@MainActivity, 10)
+                    }
+                })
+            }
+            return edit
+        }
+
+        val etUrl = addField(
+            "Cloud API URL",
+            existingUrl,
+            "https://fbot-bridge-panel.your-name.workers.dev",
+            "URL Worker sau khi chạy wrangler deploy (hoặc đồng bộ từ cloud.json)"
+        )
+        val etToken = addField(
+            "Device Token (X-Device-Token)",
+            "",
+            if (existingToken.isNotBlank()) "••••••••••••" else "fbot_...",
+            if (existingToken.isNotBlank()) "Để trống nếu giữ nguyên Device Token hiện tại" else "Tạo thiết bị trong trang Admin Website để lấy Device Token",
+            isSecret = true
+        )
+
+        val statusTxt = UiTheme.text(this, "", 11.5f, UiTheme.BRAND_PRIMARY).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(this@MainActivity, 10)
+            }
+        }
+        sheet.addView(statusTxt)
+
+        fun applyInputs(): Boolean {
+            val url = etUrl.text.toString().trim().trimEnd('/')
+            val typedTok = etToken.text.toString().trim()
+            val finalTok = if (typedTok.isNotBlank()) typedTok else existingToken
+            if (enabledVal) {
+                if (!url.startsWith("https://") && !url.startsWith("http://")) {
+                    statusTxt.text = "Cloud API URL phải bắt đầu bằng https://"
+                    statusTxt.setTextColor(UiTheme.STATUS_DANGER_TEXT)
+                    statusTxt.visibility = View.VISIBLE
+                    return false
+                }
+                if (finalTok.isBlank()) {
+                    statusTxt.text = "Cần nhập Device Token để bật đồng bộ Cloud."
+                    statusTxt.setTextColor(UiTheme.STATUS_DANGER_TEXT)
+                    statusTxt.visibility = View.VISIBLE
+                    return false
+                }
+            }
+            AccountsStore.setCloudConfig(this, url, finalTok, enabledVal)
+            refreshAll(force = true)
+            return true
+        }
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(this@MainActivity, 4)
+            }
+        }
+        btnRow.addView(UiTheme.actionButton(
+            this, "Lưu & Sync ngay",
+            UiTheme.BG_SURFACE_ALT, UiTheme.BORDER_STRONG, UiTheme.TEXT_PRIMARY
+        ) {
+            if (syncing || !applyInputs()) return@actionButton
+            if (!AccountsStore.cloudConfigured(this)) {
+                statusTxt.text = "Đã lưu (đồng bộ Cloud đang tắt)."
+                statusTxt.setTextColor(UiTheme.TEXT_SECONDARY)
+                statusTxt.visibility = View.VISIBLE
+                return@actionButton
+            }
+            syncing = true
+            statusTxt.text = "Đang đồng bộ với Cloudflare Worker..."
+            statusTxt.setTextColor(UiTheme.BRAND_PRIMARY)
+            statusTxt.visibility = View.VISIBLE
+            val appCtx = applicationContext
+            Thread {
+                val res = CloudSync.syncNow(appCtx, localOverride = true)
+                runOnUiThread {
+                    syncing = false
+                    statusTxt.text = if (res.ok) res.detail else "Đồng bộ thất bại: ${res.detail}"
+                    statusTxt.setTextColor(if (res.ok) UiTheme.STATUS_ACTIVE_TEXT else UiTheme.STATUS_DANGER_TEXT)
+                    statusTxt.visibility = View.VISIBLE
+                    refreshAll(force = true)
+                }
+            }.apply { isDaemon = true; start() }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(this@MainActivity, 10)
+            }
+        })
+        btnRow.addView(UiTheme.actionButton(
+            this, "Lưu",
+            UiTheme.STATUS_ACTIVE, UiTheme.STATUS_ACTIVE, UiTheme.TEXT_ON_ACCENT
+        ) {
+            if (applyInputs()) dialog.dismiss()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        sheet.addView(btnRow)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            wrapper.setOnApplyWindowInsetsListener { _, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                sheet.setPadding(dp(this, 20), dp(this, 10), dp(this, 20), bars.bottom + dp(this, 22))
+                insets
+            }
+        }
+        scroll.addView(sheet)
+        wrapper.addView(scroll)
+        dialog.setContentView(wrapper)
+        dialog.window?.apply {
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            setGravity(Gravity.BOTTOM)
+        }
+        dialog.show()
+    }
+
     private fun showGroupWindowDialog(currentMin: Long) {
         val dialog = Dialog(this, R.style.Theme_FbotSheetDialog)
         val input = EditText(this).apply {
@@ -1926,6 +2433,7 @@ class MainActivity : Activity() {
                 val v = input.text.toString().toLongOrNull() ?: currentMin
                 AccountsStore.setGroupWindowMin(this@MainActivity, v)
                 ForgeScheduler.scheduleNext(this@MainActivity)
+                CloudSync.syncAsync(applicationContext, localOverride = true)
                 dialog.dismiss()
                 refreshAll(force = true)
             }.apply {
@@ -2024,6 +2532,7 @@ class MainActivity : Activity() {
         }
         stopRunIfActiveDisabled(updated)
         ForgeScheduler.scheduleNext(this)
+        CloudSync.syncAsync(applicationContext, localOverride = true)
         refreshAll(force = true)
     }
 

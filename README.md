@@ -4,12 +4,16 @@ Autonomous Android automation app for **Garena Delta Force** (`com.garena.game.d
 - **Black Site Multi-Account Crafting:** wakes on exact per-account / per-facility timers, groups nearby furnaces (`groupWindow`, default 15 min), collects finished crafts, performs Quick Refill when materials are missing, produces the **top pinned blueprint**, reads real timers via on-device OCR, reuses sessions by UID matching, and stops the game between cycles.
 - **Optional Armor Auto-Sell:** sorts Main Stash before collecting armor, matches the newly collected icon, verifies the preview, and lists 1 unit on Auction (`auto_sell=on|off`).
 - **Optional Skin Market Scanner & Telegram Alerts:** scans configured Tier V & Tier IV skins on a single designated account (`skin_account`), checks thresholds in `skin_limits.json`, sends Telegram alerts + a 21:00 daily report (both share the `skin_on` / `skin_off` switch).
+- **Optional Cloud Web Control Panel (`web-api/` + `web-ui/`):** Rust API compiled to WebAssembly on **Cloudflare Workers Free Tier + D1** with a Dark Tactical React dashboard supporting multi-user RBAC (**Member** toggles only their own account & self-edits Web credentials; **Admin** views/toggles all accounts across devices, controls global switches, manages users & device tokens, and views audit logs).
 
 > **Note on repository layout:**
-> - `fbot-bridge/` — **Production standalone Android app** (`com.dfscan.fbotbridge`). Runs on the phone without a PC once configured.
+> - `fbot-bridge/` — **Production standalone Android app** (`com.dfscan.fbotbridge`). Runs on the phone without a PC once configured, and optionally syncs two-way over HTTPS with `web-api/`.
+> - `web-api/` — **Rust Cloudflare Workers API (`worker-rs` + D1)** + `migrations/0001_init.sql`. Serves `/api/*` and the compiled `web-ui/dist/` SPA on the same origin (zero CORS, `HttpOnly` cookies).
+> - `web-ui/` — **React + TypeScript + Vite + Tailwind CSS** role-based control panel matching the Dark Tactical design.
 > - `forge-bot/` — PC CLI (`bridge_cli.py`) and account config template (`accounts.example.json`) used for setup, sync, and debugging over ADB.
-> - `scripts/` — PowerShell helpers (`Sync-Accounts.ps1`, `Sync-Telegram.ps1`, `Sync-SkinLimits.ps1`, `use-toolchain.ps1`).
+> - `scripts/` — PowerShell helpers (`Sync-Accounts.ps1`, `Sync-Telegram.ps1`, `Sync-Cloud.ps1`, `Sync-SkinLimits.ps1`, `use-toolchain.ps1`).
 > - `telegram.example.json` — Template for per-device Telegram bot/group reporting config (copy to gitignored `telegram.json`).
+> - `cloud.example.json` — Template for per-device Cloud Sync config (copy to gitignored `cloud.json`).
 > - `skin_limits.json` — Skin alert & daily-report price thresholds (bundled into APK assets and hot-syncable via ADB).
 
 ---
@@ -19,8 +23,9 @@ Autonomous Android automation app for **Garena Delta Force** (`com.garena.game.d
 If you are an **AI coding agent** asked to set up and start this app for a user on a new machine/phone:
 
 ### Security Rules
-- **NEVER** commit, echo, or log passwords, Garena IDs, Telegram tokens, or `shared_prefs/fbot_accounts.xml` raw secrets.
-- Real private files are gitignored: `.env`, `forge-bot/accounts.json`, `telegram.json` (and `telegram.*.json` / `telegram-*.json`), `fbot-bridge/local.properties`. Always start from their `*.example*` templates.
+- **NEVER** commit, echo, or log passwords, Garena IDs, Telegram tokens, Cloud Device Tokens, or `shared_prefs/fbot_accounts.xml` raw secrets.
+- **Zero-trust split:** Garena game credentials and Telegram bot tokens stay **strictly on the Android phone** and are NEVER sent to Cloudflare D1 / `web-api/`. Web login passwords are completely separate and stored only as 1-way WebCrypto `PBKDF2-SHA256` (100,000 iterations) hashes.
+- Real private files are gitignored: `.env`, `forge-bot/accounts.json`, `telegram.json` (`telegram.*.json`), `cloud.json` (`cloud.*.json`), `fbot-bridge/local.properties`. Always start from their `*.example*` templates.
 
 ### Required Inputs to Collect Before Running
 Check if `.env`, `forge-bot/accounts.json`, and `telegram.json` already exist. If missing, ask the user for:
@@ -316,7 +321,70 @@ Always ensure `adb -s <SERIAL> forward tcp:$env:FBOT_PORT tcp:61083` is active f
 | `tg_set token=... chat=... [message_thread_id=...]` | Save Telegram bot token, group chat ID & optional Topic ID in app-private prefs |
 | `tg_status` | Show whether Telegram is configured (with masked chat ID & Topic ID) |
 | `tg_test` | Send a test message to Telegram |
+| `cloud_set url=... token=... enabled=true [sync=true]` | Save Cloudflare Worker URL + Device Token and optionally run an immediate sync |
+| `cloud_status` | Show Cloud Sync connection status, masked token, applied version, and last error |
+| `cloud_sync [local_override=false]` | Trigger an immediate two-way Cloud Sync pass |
 | `game_close` | Return to lobby/HOME and stop the background game process |
+
+---
+
+## 7B. Cloud Web Control Panel (Rust + Cloudflare Workers Free + D1)
+
+Control one or more Android phones remotely from any browser with role-based permissions (`Member` vs `Admin`) on **Cloudflare Free Tier ($0/month)**.
+
+### Security Architecture
+- **Garena ID & Password** stay 100% local in Android `SharedPreferences` (editable in the app's **Section 1: Tài khoản Game Garena — Chỉ lưu máy này**). They are **never** sent to Cloudflare.
+- **Web Login Username & Password** are separate (configured in **Section 2: Tài khoản đăng nhập Web — Sync Cloudflare D1** or in the Admin Web panel), hashed on Cloudflare via native **WebCrypto PBKDF2-SHA256 (100,000 iterations)**, and authenticated using **`HttpOnly; Secure; SameSite=Lax`** sessions stored in D1.
+- **Phone ↔ Cloud Sync** uses a per-device **`X-Device-Token`** (only its SHA-256 hash is stored in D1). The phone syncs every 60 seconds, immediately before each wake pass, immediately after each pass / 4h conflict pause, and whenever a local toggle changes. If Cloudflare is unreachable, the phone keeps running offline normally.
+
+### Deploy to Cloudflare Free Tier
+Prerequisites on PC: **Rust** (`rustup target add wasm32-unknown-unknown` + `cargo install worker-build`), **Node.js 20+**, and a free Cloudflare account (`npx wrangler login`).
+
+```powershell
+# 1. Build the React SPA (served directly by the Worker via [assets])
+Push-Location web-ui
+npm install
+npm run build
+Pop-Location
+
+# 2. Install Wrangler & create a Cloudflare D1 database
+Push-Location web-api
+npm install
+npx wrangler login
+npx wrangler d1 create fbot-bridge-db
+# Copy the printed database_id UUID into web-api/wrangler.toml -> [[d1_databases]] database_id
+
+# 3. Apply D1 schema migration (remote production DB) & deploy Rust WASM + Web UI
+npm run db:migrate:remote
+npm run deploy
+Pop-Location
+```
+
+For **local testing** without touching Cloudflare production:
+```powershell
+Push-Location web-api
+npm run db:migrate:local
+npm run dev
+# Opens http://127.0.0.1:8787 (serves both Web UI and /api/* backed by local D1 SQLite)
+Pop-Location
+```
+
+### First-Time Setup & Linking Your Phone
+1. Open your deployed Worker URL (`https://fbot-bridge-panel.<subdomain>.workers.dev`). On a fresh database, the Login page automatically shows **Khởi tạo tài khoản Admin đầu tiên** — create your Admin username & password (≥ 8 characters, different from Garena!).
+2. Sign in as Admin → open **Thiết bị & Cài đặt** → **Thêm thiết bị** (e.g. `Xiaomi 2400x1080`) → copy the generated **`X-Device-Token`** (shown once).
+3. Link the Android phone in either of two ways:
+   - **Directly on phone:** Open **Fbot Bridge → Cài đặt → Đồng bộ Website (Cloud) → Kết nối**, paste `Cloud API URL` + `Device Token`, enable the toggle, and tap **`Lưu & Sync ngay`**.
+   - **Via PC script (`cloud.json`):**
+     ```powershell
+     Copy-Item cloud.example.json cloud.json
+     # Fill in cloud_url and device_token in cloud.json (gitignored)
+     .\scripts\Sync-Cloud.ps1 -ValidateOnly
+     .\scripts\Sync-Cloud.ps1 -Serial <SERIAL> -Port 64749 -SyncNow
+     ```
+4. **Adding / Editing Accounts with Web Access:** On the phone, tap **`+ Thêm`** or the edit icon on any account:
+   - **Section 1 (Chỉ lưu máy này):** Edit Label, Display Name, Garena ID, and Garena Password directly on the phone.
+   - **Section 2 (Sync Cloudflare D1):** Turn on **`Đồng bộ lên Server để đăng nhập Web`**, enter a separate `Username Web`, `Mật khẩu Web` (≥ 8 chars), choose **`Member (chỉ acc này)`** or **`Admin (tất cả)`**, and tap **`Lưu & Sync`**.
+   - Colleagues assigned `Member` can sign into the Website to view/toggle **only their own account**, clear their own 4h auto-pause, and update their own Web username / display name / Web password. Admins can view/toggle all accounts, edit global toggles, trigger remote `Chạy ngay` / `Dừng`, rotate device tokens, manage Web users, and review audit logs.
 
 ---
 

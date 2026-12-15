@@ -7,7 +7,16 @@ import org.json.JSONObject
 /** Stores configured Garena accounts and facility durations in app-private storage. */
 object AccountsStore {
 
-    data class Account(val label: String, val garenaId: String, val password: String, val enabled: Boolean, val name: String = "") {
+    data class Account(
+        val label: String,
+        val garenaId: String,
+        val password: String,
+        val enabled: Boolean,
+        val name: String = "",
+        val webSyncEnabled: Boolean = false,
+        val webUsername: String = "",
+        val webRole: String = "member"
+    ) {
         val displayName: String get() = name.ifBlank { label }
     }
 
@@ -83,7 +92,10 @@ object AccountsStore {
                     o.optString("id", o.optString("garena_id", "")),
                     o.optString("password", ""),
                     o.optBoolean("enabled", true),
-                    o.optString("name", "")
+                    o.optString("name", ""),
+                    o.optBoolean("web_sync_enabled", false),
+                    o.optString("web_username", ""),
+                    o.optString("web_role", "member").ifBlank { "member" }
                 )
             }
         } catch (e: Exception) {
@@ -95,7 +107,10 @@ object AccountsStore {
         val arr = JSONArray()
         for (a in accounts) {
             arr.put(JSONObject().put("label", a.label).put("id", a.garenaId)
-                .put("password", a.password).put("enabled", a.enabled).put("name", a.name))
+                .put("password", a.password).put("enabled", a.enabled).put("name", a.name)
+                .put("web_sync_enabled", a.webSyncEnabled)
+                .put("web_username", a.webUsername)
+                .put("web_role", a.webRole.ifBlank { "member" }))
         }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("accounts", arr.toString()).apply()
@@ -225,5 +240,58 @@ object AccountsStore {
         o.put("$account|$facility", epochMs)
         // commit (not apply): a timer lost to a process death means a missed craft
         prefs.edit().putString("finishes", o.toString()).commit()
+    }
+
+    // ---------------- cloud sync (Cloudflare Worker + D1) ----------------
+
+    fun cloudUrl(ctx: Context): String =
+        (ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("cloud_url", "") ?: "")
+            .trim().trimEnd('/')
+
+    fun cloudDeviceToken(ctx: Context): String =
+        (ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("cloud_device_token", "") ?: "").trim()
+
+    fun cloudEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("cloud_enabled", false)
+
+    fun cloudConfigured(ctx: Context): Boolean =
+        cloudEnabled(ctx) && cloudUrl(ctx).isNotBlank() && cloudDeviceToken(ctx).isNotBlank()
+
+    fun setCloudConfig(ctx: Context, url: String, token: String, enabled: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("cloud_url", url.trim().trimEnd('/'))
+            .putString("cloud_device_token", token.trim())
+            .putBoolean("cloud_enabled", enabled)
+            .commit()
+    }
+
+    fun maskedCloudToken(ctx: Context): String {
+        val t = cloudDeviceToken(ctx)
+        return when {
+            t.isBlank() -> ""
+            t.length > 8 -> "···${t.takeLast(6)}"
+            else -> "••••"
+        }
+    }
+
+    fun cloudAppliedVersion(ctx: Context): Long =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("cloud_applied_version", 0L)
+
+    fun setCloudAppliedVersion(ctx: Context, version: Long) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("cloud_applied_version", version.coerceAtLeast(0L)).commit()
+    }
+
+    fun cloudLastSyncAt(ctx: Context): Long =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("cloud_last_sync_at", 0L)
+
+    fun cloudLastError(ctx: Context): String =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("cloud_last_error", "") ?: ""
+
+    fun setCloudSyncStatus(ctx: Context, lastSyncAt: Long, error: String) {
+        val edit = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("cloud_last_error", error.take(240))
+        if (lastSyncAt > 0L) edit.putLong("cloud_last_sync_at", lastSyncAt)
+        edit.apply()
     }
 }

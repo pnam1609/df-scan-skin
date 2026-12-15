@@ -1,0 +1,6 @@
+{
+  "cloud_url": "https://fbot-bridge-panel.YOUR-SUBDOMAIN.workers.dev",
+  "device_token": "fbot_REPLACE_WITH_TOKEN_FROM_ADMIN_PANEL",
+  "enabled": true,
+  "note": "Copy to cloud.json (gitignored) and run scripts/Sync-Cloud.ps1. Never commit cloud.json."
+}

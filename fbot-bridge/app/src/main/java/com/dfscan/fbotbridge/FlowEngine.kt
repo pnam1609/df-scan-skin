@@ -3454,6 +3454,7 @@ class FlowEngine(private val svc: BridgeService) {
         log("login: $label — $note -> tam tat 4 gio (tu bat lai luc $untilText)")
         CraftEventLog.record(ctx, "account_paused_4h", label, null,
             "reason" to reason, "pausedHours" to 4, "pausedUntil" to until)
+        CloudSync.syncAsync(ctx, localOverride = false)
         if (Telegram.configured(ctx)) {
             val display = account?.displayName ?: label
             Thread {
@@ -3758,6 +3759,10 @@ class FlowEngine(private val svc: BridgeService) {
         holdScreen()
         var sessionReady = false
         try {
+            if (AccountsStore.cloudConfigured(ctx)) {
+                try { CloudSync.syncNow(ctx, localOverride = false) } catch (_: Exception) {}
+                if (stopRequested) return "stopped"
+            }
             val accounts = AccountsStore.load(ctx)
                 .filter { it.enabled && it.garenaId.isNotBlank() && it.password.isNotBlank() }
             if (accounts.isEmpty()) return "khong co account nao"
@@ -4016,6 +4021,7 @@ class FlowEngine(private val svc: BridgeService) {
             running = false
             busy = false
             forgeMode = false
+            CloudSync.syncAsync(ctx, localOverride = false)
         }
     }
 

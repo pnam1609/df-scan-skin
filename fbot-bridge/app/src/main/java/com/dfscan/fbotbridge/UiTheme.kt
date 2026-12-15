@@ -288,7 +288,7 @@ object UiTheme {
 
     enum class IconKind {
         SHIELD, LOCK, EDIT, CLOCK, PLUS, CLOSE, EYE, EYE_OFF, PLAY, STOP,
-        HOME, SETTINGS, CHART, ALERT, CHEVRON
+        HOME, SETTINGS, CHART, ALERT, CHEVRON, CLOUD
     }
 
     /** Crisp resolution-independent vector icons matching the Figma SVGs. */
@@ -451,6 +451,19 @@ object UiTheme {
                     path.moveTo(9f, 6f)
                     path.lineTo(15f, 12f)
                     path.lineTo(9f, 18f)
+                    canvas.drawPath(path, strokePaint)
+                }
+                IconKind.CLOUD -> {
+                    strokePaint.strokeWidth = 2.0f
+                    path.moveTo(7f, 18f)
+                    path.lineTo(17.5f, 18f)
+                    path.cubicTo(20.2f, 18f, 21.5f, 16.2f, 21.5f, 14f)
+                    path.cubicTo(21.5f, 12f, 20f, 10.4f, 18f, 10.1f)
+                    path.cubicTo(17.4f, 6.8f, 14.5f, 4.5f, 11.2f, 4.5f)
+                    path.cubicTo(7.8f, 4.5f, 5.1f, 7f, 4.8f, 10.3f)
+                    path.cubicTo(3.2f, 10.9f, 2.2f, 12.3f, 2.2f, 14.1f)
+                    path.cubicTo(2.2f, 16.3f, 4.1f, 18f, 7f, 18f)
+                    path.close()
                     canvas.drawPath(path, strokePaint)
                 }
             }

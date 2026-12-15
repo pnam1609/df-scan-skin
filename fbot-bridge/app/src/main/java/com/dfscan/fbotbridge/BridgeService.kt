@@ -29,6 +29,7 @@ import java.net.SocketTimeoutException
 class BridgeService : AccessibilityService() {
 
     private var serverThread: Thread? = null
+    private var cloudThread: Thread? = null
     @Volatile
     var engine: FlowEngine? = null
     private var overlayView: android.view.View? = null
@@ -41,6 +42,7 @@ class BridgeService : AccessibilityService() {
             .edit().remove("service_off_tg_at").apply()
         CraftEventLog.record(applicationContext, "bridge_service_connected", null, null)
         startServer()
+        startCloudLoop()
         TelegramOutboxWorker.kick(applicationContext)
         if (AccountsStore.automationEnabled(applicationContext)) {
             val (wakeAt, wakeReason) = AccountsStore.wakeInfo(applicationContext)
@@ -91,10 +93,31 @@ class BridgeService : AccessibilityService() {
 
     override fun onDestroy() {
         serverThread?.interrupt()
+        cloudThread?.interrupt()
         // a stale instance would make ping say OK and WakeReceiver "find" a dead
         // service — clear it so the scheduler can fall back to its retry path
         if (instance === this) instance = null
         super.onDestroy()
+    }
+
+    private fun startCloudLoop() {
+        if (cloudThread?.isAlive == true) return
+        cloudThread = Thread {
+            try {
+                Thread.sleep(3000L)
+                while (!Thread.currentThread().isInterrupted) {
+                    if (AccountsStore.cloudConfigured(applicationContext)) {
+                        try {
+                            CloudSync.syncNow(applicationContext, localOverride = false)
+                        } catch (e: Exception) {
+                            Log.w("FBOT", "cloud heartbeat error: ${e.message}")
+                        }
+                    }
+                    Thread.sleep(60_000L)
+                }
+            } catch (_: InterruptedException) {
+            }
+        }.apply { isDaemon = true; start() }
     }
 
     private fun startServer() {
@@ -225,14 +248,20 @@ class BridgeService : AccessibilityService() {
             "set_accounts" -> {
                 val arr = req.optJSONArray("accounts")
                 if (arr != null) {
+                    val existingByLabel = AccountsStore.load(applicationContext).associateBy { it.label }
                     val accs = (0 until arr.length()).map { i ->
                         val o = arr.getJSONObject(i)
+                        val lbl = o.optString("label", "acc${i + 1}")
+                        val prev = existingByLabel[lbl]
                         AccountsStore.Account(
-                            o.optString("label", "acc${i + 1}"),
+                            lbl,
                             o.optString("garena_id", o.optString("id", "")),
                             o.optString("password", ""),
                             o.optBoolean("enabled", true),
-                            o.optString("name", "")
+                            o.optString("name", ""),
+                            if (o.has("web_sync_enabled")) o.optBoolean("web_sync_enabled", false) else (prev?.webSyncEnabled ?: false),
+                            if (o.has("web_username")) o.optString("web_username", "") else (prev?.webUsername ?: ""),
+                            if (o.has("web_role")) o.optString("web_role", "member") else (prev?.webRole ?: "member")
                         )
                     }
                     AccountsStore.save(applicationContext, accs)
@@ -251,6 +280,7 @@ class BridgeService : AccessibilityService() {
                         activeEng?.stopRequested = true
                         android.util.Log.i("FBOT", "set_accounts: stopped active run (active=$activeAcc, enabled=$enabledLabels)")
                     }
+                    CloudSync.syncAsync(applicationContext, localOverride = true)
                     out.put("ok", true).put("stoppedActiveRun", stoppedRun)
                         .put("detail", "${accs.size} accounts saved")
                 } else { out.put("ok", false); out.put("error", "no accounts") }
@@ -292,6 +322,44 @@ class BridgeService : AccessibilityService() {
                 out.put("configured", Telegram.configured(applicationContext))
                 out.put("chat_masked", Telegram.maskedChat(applicationContext))
                 out.put("message_thread_id", Telegram.threadId(applicationContext))
+            }
+            "cloud_set" -> {
+                val url = req.optString("url", req.optString("cloud_url", AccountsStore.cloudUrl(applicationContext))).trim()
+                val token = req.optString("token", req.optString("device_token", "")).trim()
+                    .ifBlank { AccountsStore.cloudDeviceToken(applicationContext) }
+                val enabled = if (req.has("enabled")) req.optBoolean("enabled", true) else true
+                AccountsStore.setCloudConfig(applicationContext, url, token, enabled)
+                var syncDetail = "saved"
+                var syncOk = true
+                if (req.optBoolean("sync", false) && AccountsStore.cloudConfigured(applicationContext)) {
+                    val res = CloudSync.syncNow(applicationContext, localOverride = req.optBoolean("local_override", false))
+                    syncOk = res.ok
+                    syncDetail = res.detail
+                }
+                out.put("ok", syncOk)
+                out.put("configured", AccountsStore.cloudConfigured(applicationContext))
+                out.put("enabled", AccountsStore.cloudEnabled(applicationContext))
+                out.put("url", AccountsStore.cloudUrl(applicationContext))
+                out.put("token_masked", AccountsStore.maskedCloudToken(applicationContext))
+                out.put("detail", syncDetail)
+            }
+            "cloud_status" -> {
+                out.put("ok", true)
+                out.put("configured", AccountsStore.cloudConfigured(applicationContext))
+                out.put("enabled", AccountsStore.cloudEnabled(applicationContext))
+                out.put("url", AccountsStore.cloudUrl(applicationContext))
+                out.put("token_masked", AccountsStore.maskedCloudToken(applicationContext))
+                out.put("applied_version", AccountsStore.cloudAppliedVersion(applicationContext))
+                out.put("last_sync_at", AccountsStore.cloudLastSyncAt(applicationContext))
+                out.put("last_error", AccountsStore.cloudLastError(applicationContext))
+            }
+            "cloud_sync" -> {
+                val res = CloudSync.syncNow(applicationContext, localOverride = req.optBoolean("local_override", false))
+                out.put("ok", res.ok)
+                out.put("desired_version", res.desiredVersion)
+                out.put("applied_remote", res.appliedRemote)
+                out.put("commands_handled", res.commandsHandled)
+                out.put("detail", res.detail)
             }
             "tg_delivery_status" -> {
                 val items = JSONArray()
@@ -338,12 +406,14 @@ class BridgeService : AccessibilityService() {
                 AccountsStore.setSkinEnabled(applicationContext, true)
                 ForgeScheduler.scheduleNext(applicationContext)
                 ReportScheduler.scheduleNext(applicationContext)
+                CloudSync.syncAsync(applicationContext, localOverride = true)
                 out.put("ok", true); out.put("detail", "skin scan ON")
             }
             "skin_off" -> {
                 AccountsStore.setSkinEnabled(applicationContext, false)
                 ReportScheduler.cancel(applicationContext)
                 ForgeScheduler.scheduleNext(applicationContext)
+                CloudSync.syncAsync(applicationContext, localOverride = true)
                 out.put("ok", true); out.put("detail", "skin scan OFF")
             }
             "skin_account" -> {
@@ -356,6 +426,7 @@ class BridgeService : AccessibilityService() {
                     if (label.isNotBlank()) {
                         AccountsStore.setSkinAccount(applicationContext, label)
                         ForgeScheduler.scheduleNext(applicationContext)
+                        CloudSync.syncAsync(applicationContext, localOverride = true)
                     }
                     out.put("ok", true).put("account", AccountsStore.skinAccount(applicationContext))
                 }
@@ -365,6 +436,7 @@ class BridgeService : AccessibilityService() {
                 if (req.has("value")) {
                     val enabled = req.optString("value", "off").equals("on", true) || req.optBoolean("value", false)
                     prefs.edit().putBoolean("skin_add_favorites", enabled).apply()
+                    CloudSync.syncAsync(applicationContext, localOverride = true)
                 }
                 val enabled = prefs.getBoolean("skin_add_favorites", false)
                 out.put("ok", true); out.put("enabled", enabled)
@@ -686,15 +758,18 @@ class BridgeService : AccessibilityService() {
                     req.optBoolean("value", false)
                 getSharedPreferences("fbot_accounts", android.content.Context.MODE_PRIVATE)
                     .edit().putBoolean("auto_sell", on).apply()
+                CloudSync.syncAsync(applicationContext, localOverride = true)
                 out.put("ok", true); out.put("detail", "auto_sell=$on")
             }
             "alarm_off" -> {
                 ForgeScheduler.cancel(applicationContext)
+                CloudSync.syncAsync(applicationContext, localOverride = true)
                 out.put("ok", true); out.put("automation_enabled", false)
                 out.put("detail", "da tat tu dong va huy bao thuc")
             }
             "alarm_on" -> {
                 ForgeScheduler.enable(applicationContext)
+                CloudSync.syncAsync(applicationContext, localOverride = true)
                 val info = AccountsStore.wakeInfo(applicationContext)
                 out.put("ok", true); out.put("detail", "wake_at=${info.first} reason=${info.second}")
             }
@@ -704,6 +779,7 @@ class BridgeService : AccessibilityService() {
             }
             "schedule" -> {
                 ForgeScheduler.enable(applicationContext)
+                CloudSync.syncAsync(applicationContext, localOverride = true)
                 val info = AccountsStore.wakeInfo(applicationContext)
                 out.put("ok", true)
                 out.put("detail", ForgeScheduler.describePlan(applicationContext) +

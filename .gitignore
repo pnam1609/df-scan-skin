@@ -28,6 +28,9 @@ credentials.json
 telegram.json
 telegram.*.json
 telegram-*.json
+cloud.json
+cloud.*.json
+cloud-*.json
 .env
 .env.*
 !.env.example
@@ -38,6 +41,16 @@ telegram-*.json
 *.pfx
 *.pem
 *.key
+
+# Web API (Rust / Cloudflare Workers) & Web UI (Node / Vite)
+web-api/target/
+web-api/build/
+web-api/.wrangler/
+web-api/node_modules/
+web-api/.dev.vars
+web-ui/node_modules/
+web-ui/dist/
+*.tsbuildinfo
 
 # Recon, device pulls, debug screenshots & runtime logs
 .recon/
