@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle, CheckCircle2, Clock, Info, Lock, RefreshCw, Shield, User as UserIcon, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Info, Lock, RefreshCw, User as UserIcon, X } from 'lucide-react';
 import type { GameAccount } from '../api';
 
 export interface ToastItem {
@@ -60,12 +60,14 @@ export function ToastViewport({
 
 export function BrandEmblem({ size = 34 }: { size?: number }) {
   return (
-    <div
+    <img
+      src="/logo.png"
+      alt="Fbot Bridge"
+      width={size}
+      height={size}
       style={{ width: size, height: size }}
-      className="flex shrink-0 items-center justify-center rounded-[10px] border border-[#0EA5E9] bg-[#0C2D42] text-[#38BDF8]"
-    >
-      <Shield size={Math.round(size * 0.54)} strokeWidth={2.1} />
-    </div>
+      className="shrink-0 select-none object-contain"
+    />
   );
 }
 

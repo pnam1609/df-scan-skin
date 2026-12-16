@@ -22,6 +22,7 @@ import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -103,13 +104,13 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val emblem = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            background = UiTheme.roundedBg(this@MainActivity, UiTheme.BRAND_PRIMARY_BG, 10f, UiTheme.BRAND_PRIMARY_BORDER, 1f)
-            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 36), dp(this@MainActivity, 36)).apply {
+        val emblem = ImageView(this).apply {
+            setImageResource(R.drawable.ic_fbot_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Fbot Bridge"
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 38), dp(this@MainActivity, 38)).apply {
                 marginEnd = dp(this@MainActivity, 10)
             }
-            addView(VectorIconView(this@MainActivity, IconKind.SHIELD, UiTheme.BRAND_PRIMARY, 19))
         }
         val titleStack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
