@@ -585,15 +585,15 @@ class MainActivity : Activity() {
         filterScroll.addView(filterRow)
         homeContent.addView(filterScroll)
 
-        // 4. Grouped Account Cards: Active -> Paused 4h -> Disabled
-        val grouped = when (accountFilter) {
-            AccountFilter.ALL -> activeList + pausedList + disabledList
+        // 4. Account Cards (keep original stable order in ALL view so toggling does not jump cards)
+        val visibleAccounts = when (accountFilter) {
+            AccountFilter.ALL -> accounts
             AccountFilter.ACTIVE -> activeList
             AccountFilter.PAUSED -> pausedList
             AccountFilter.DISABLED -> disabledList
         }
 
-        if (grouped.isEmpty()) {
+        if (visibleAccounts.isEmpty()) {
             val emptyCard = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -608,7 +608,7 @@ class MainActivity : Activity() {
             }
             homeContent.addView(emptyCard)
         } else {
-            for (acc in grouped) {
+            for (acc in visibleAccounts) {
                 val pause = pauses[acc.label]
                 val card = buildAccountCard(acc, pause, finishes, now, skinAcc, skinOn, activeAcc == acc.label && botRunning)
                 homeContent.addView(card)

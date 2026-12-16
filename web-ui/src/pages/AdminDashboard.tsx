@@ -126,7 +126,7 @@ export function AdminDashboard({
 
   const visibleAccounts =
     filter === 'all'
-      ? [...activeList, ...pausedList, ...disabledList]
+      ? devAccounts
       : filter === 'active'
         ? activeList
         : filter === 'paused'
@@ -136,7 +136,10 @@ export function AdminDashboard({
   async function toggleAcc(acc: GameAccount, next: boolean) {
     setBusyKey(acc.id);
     try {
-      await api.toggleAccount(acc.id, next);
+      const res = await api.toggleAccount(acc.id, next);
+      if (res.account) {
+        setAccounts((prev) => prev.map((a) => (a.id === acc.id ? res.account : a)));
+      }
       await loadAll();
       flash(
         `${next ? 'Đã bật' : 'Đã tắt'} ${acc.display_name} — điện thoại sẽ tự đồng bộ.`,
