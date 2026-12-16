@@ -3217,7 +3217,7 @@ class FlowEngine(private val svc: BridgeService) {
                     .takeIf { it.isFile } ?: debugShot("no_obtained_${card.name}")
                 recordCraftFailure(
                     card.name, "collect_failed",
-                    "Không nhận được thành phẩm (nghi kho đồ Stash đầy)", existingShot
+                    "Kho đồ (Stash) bị đầy — không nhận được vật phẩm sau khi hoàn thành đúc", existingShot
                 )
                 return false
             }
@@ -3615,14 +3615,7 @@ class FlowEngine(private val svc: BridgeService) {
             val sell = sellArmorOnce(dryRun = !autoSell)
             log("sell armor: $sell")
             craftEvent("armor_sell_result", "autoSell" to autoSell, "result" to sell)
-            if (if (autoSell) sell != "da list 1 armor" else !sell.startsWith("dry-run OK")) {
-                val failShot = debugShot("armor_sell_fail")
-                recordCraftFailure(
-                    card.name, "armor_sell_failed",
-                    "Lỗi tự bán giáp sau khi nhận: $sell", failShot
-                )
-                return false
-            }
+            if (if (autoSell) sell != "da list 1 armor" else !sell.startsWith("dry-run OK")) return false
         } else if (collectFirst && card.name == "armor") {
             log("sell armor: bo qua vi chua xac nhan nhan moi/icon moi/SORT")
         }
@@ -4364,7 +4357,9 @@ class FlowEngine(private val svc: BridgeService) {
                         accountFailed = true
                         failed(acc.label, "forge", res)
                         val craftFail = lastCraftFailure
-                        if (!stopRequested && craftFail != null &&
+                        // Only auto-disable & notify Telegram when collecting a finished craft fails
+                        // (e.g. Stash full). Do NOT disable/notify on sell-armor or transient market/UI issues.
+                        if (!stopRequested && craftFail?.stage == "collect_failed" &&
                             !res.startsWith("DUNG: dien thoai dang duoc su dung")
                         ) {
                             disableAccountAfterCraftFailure(ctx, acc, craftFail)
