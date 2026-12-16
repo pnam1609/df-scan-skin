@@ -116,6 +116,31 @@ object AccountsStore {
             .putString("accounts", arr.toString()).apply()
     }
 
+    /** Persistently toggle a single account's enabled flag (synchronous commit). */
+    fun setAccountEnabled(ctx: Context, label: String, enabled: Boolean): Boolean {
+        val current = load(ctx)
+        var found = false
+        val updated = current.map { acc ->
+            if (acc.label == label) {
+                found = true
+                acc.copy(enabled = enabled)
+            } else acc
+        }
+        if (!found) return false
+        val arr = JSONArray()
+        for (a in updated) {
+            arr.put(JSONObject().put("label", a.label).put("id", a.garenaId)
+                .put("password", a.password).put("enabled", a.enabled).put("name", a.name)
+                .put("web_sync_enabled", a.webSyncEnabled)
+                .put("web_username", a.webUsername)
+                .put("web_role", a.webRole.ifBlank { "member" }))
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("accounts", arr.toString()).commit()
+        if (enabled) clearAccountPause(ctx, label)
+        return true
+    }
+
     /** Facility craft durations in minutes (editable in UI). */
     fun durations(ctx: Context): Map<String, Long> {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

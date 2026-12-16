@@ -51,6 +51,31 @@ class FlowEngine(private val svc: BridgeService) {
     @Volatile
     var currentAccount: String? = null
 
+    private data class CraftFailure(
+        val facility: String,
+        val stage: String,
+        val reason: String,
+        val screenshotFile: java.io.File? = null
+    )
+
+    private var lastCraftFailure: CraftFailure? = null
+
+    private fun recordCraftFailure(
+        facility: String,
+        stage: String,
+        reason: String,
+        screenshotFile: java.io.File? = null
+    ) {
+        if (stopRequested) return
+        lastCraftFailure = CraftFailure(facility, stage, reason, screenshotFile)
+    }
+
+    private fun craftEvidenceFile(relPath: String?): java.io.File? {
+        if (relPath.isNullOrBlank()) return null
+        val base = svc.applicationContext.getExternalFilesDir(null) ?: svc.applicationContext.filesDir
+        return java.io.File(base, relPath).takeIf { it.isFile }
+    }
+
     /** Keep the screen ON at full brightness while the engine runs (auto-dim breaks vision). */
     private fun holdScreen() {
         val pm = svc.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
@@ -284,15 +309,17 @@ class FlowEngine(private val svc: BridgeService) {
         return null
     }
 
-    private fun debugShot(name: String) {
+    private fun debugShot(name: String): java.io.File? {
         var bmp: Bitmap? = null
-        try {
-            bmp = screenshot() ?: return
+        return try {
+            bmp = screenshot() ?: return null
             val f = java.io.File(svc.getExternalFilesDir(null), "dbg/$name.png")
             f.parentFile?.mkdirs()
             f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 80, it) }
+            f
         } catch (e: Exception) {
             log("debugShot fail: ${e.message}")
+            null
         } finally {
             recycle(bmp)
         }
@@ -439,6 +466,7 @@ class FlowEngine(private val svc: BridgeService) {
     }
 
     private fun runForgeInner(targets: List<Facility> = facilities): String {
+        lastCraftFailure = null
         log("=== runForge start (${targets.joinToString { it.name }}) ===")
 
         // wait for the game to be really loaded (lobby or black site)
@@ -502,12 +530,12 @@ class FlowEngine(private val svc: BridgeService) {
                 CardState.FREE -> {
                     log("${card.name}: FREE — dat đuc")
                     if (craftFlow(card, collectFirst = false)) handled++
-                    else return "DUNG: ${card.name} chua hoan tat craft"
+                    else return if (stopRequested) "stopped" else "DUNG: ${card.name} chua hoan tat craft"
                 }
                 CardState.READY -> {
                     log("${card.name}: READY (!) — nhan roi đuc")
                     if (craftFlow(card, collectFirst = true)) handled++
-                    else return "DUNG: ${card.name} chua hoan tat collect/craft"
+                    else return if (stopRequested) "stopped" else "DUNG: ${card.name} chua hoan tat collect/craft"
                 }
                 CardState.BUSY -> {
                     // in progress: read the REAL on-screen timer and reconcile storage
@@ -534,13 +562,13 @@ class FlowEngine(private val svc: BridgeService) {
                             if (retryState == CardState.FREE) {
                                 log("${card.name}: FREE (kiem tra lai) — dat đuc")
                                 if (craftFlow(card, collectFirst = false)) handled++
-                                else return "DUNG: ${card.name} chua hoan tat craft"
+                                else return if (stopRequested) "stopped" else "DUNG: ${card.name} chua hoan tat craft"
                                 break
                             }
                             if (retryState == CardState.READY) {
                                 log("${card.name}: READY (kiem tra lai) — nhan roi đuc")
                                 if (craftFlow(card, collectFirst = true)) handled++
-                                else return "DUNG: ${card.name} chua hoan tat collect/craft"
+                                else return if (stopRequested) "stopped" else "DUNG: ${card.name} chua hoan tat collect/craft"
                                 break
                             }
                             val s3 = readCardTimer(card, s2)
@@ -1136,6 +1164,7 @@ class FlowEngine(private val svc: BridgeService) {
         running = true
         holdScreen()
         var sessionReady = false
+        val autoDisabledLabels = mutableListOf<String>()
         try {
             if (!bringUpAndLogin(accountLabel)) return "khong mo duoc game/lobby"
             sessionReady = true
@@ -2827,6 +2856,7 @@ class FlowEngine(private val svc: BridgeService) {
         running = true
         holdScreen()
         var sessionReady = false
+        val autoDisabledLabels = mutableListOf<String>()
         try {
             if (!bringUpAndLogin(AccountsStore.skinAccount(svc.applicationContext))) return "khong mo duoc game/lobby"
             sessionReady = true
@@ -3134,11 +3164,17 @@ class FlowEngine(private val svc: BridgeService) {
      *    comes from the card's own timer (the card is the source of truth).
      */
     private fun craftFlow(card: Facility, collectFirst: Boolean): Boolean {
+        lastCraftFailure = null
         // Armor only: compact the stash BEFORE collecting so the fresh piece lands
         // at the end of the sell grid (empty slots at the top would swallow it).
         val sortedForCollection = if (collectFirst && card.name == "armor") sortStash() else false
         if (collectFirst && card.name == "armor" && !sortedForCollection) {
             log("armor: khong xac nhan duoc SORT — dung truoc khi nhan giap")
+            val failShot = debugShot("armor_sort_failed")
+            recordCraftFailure(
+                card.name, "armor_sort_failed",
+                "Không xác nhận được sắp xếp kho (SORT) trước khi nhận giáp", failShot
+            )
             reorient()
             return false
         }
@@ -3148,7 +3184,14 @@ class FlowEngine(private val svc: BridgeService) {
         // (2026-11-06: acc2 pharmacy + armor stuck all day, handled=0 every run).
         var alreadyOpen = false
         val collected = if (collectFirst) collectReady(card) else null
-        if (collected != null && !collected.closed) return false
+        if (collected != null && !collected.closed) {
+            val failShot = debugShot("obtained_not_closed_${card.name}")
+            recordCraftFailure(
+                card.name, "obtained_not_closed",
+                "Đã hiện popup nhận đồ (OBTAINED) nhưng không đóng được", failShot
+            )
+            return false
+        }
         if (collectFirst && collected == null) {
             val s = screenshot()
             val id = try { if (s != null) identify(s) else "unknown" } finally { recycle(s) }
@@ -3158,25 +3201,48 @@ class FlowEngine(private val svc: BridgeService) {
                 if (id == "fillall") {
                     if (!tapAndWait(cx(2080), 122) || awaitForgeFrame("close existing refill", 6000) {
                         forgeMatch(it, "craft_filters", 0.80) != null && !fillAllOpen(it)
-                    } == null) return false
+                    } == null) {
+                        val failShot = debugShot("fillall_close_failed_${card.name}")
+                        recordCraftFailure(
+                            card.name, "close_existing_refill",
+                            "Không đóng được popup FILL ALL đang mở sẵn", failShot
+                        )
+                        return false
+                    }
                 }
             } else {
                 log("${card.name}: tap card khong ra OBTAINED cung khong ra craft — bo qua")
                 markRecheck(card, "khong nhan duoc do (kho day?)")
+                val existingShot = java.io.File(svc.getExternalFilesDir(null), "dbg/no_obtained_${card.name}.png")
+                    .takeIf { it.isFile } ?: debugShot("no_obtained_${card.name}")
+                recordCraftFailure(
+                    card.name, "collect_failed",
+                    "Không nhận được thành phẩm (nghi kho đồ Stash đầy)", existingShot
+                )
                 return false
             }
         }
 
         if (!alreadyOpen && !openCraftScreen(card)) {
             log("${card.name}: khong thay craft screen")
-            debugShot("no_craft_${card.name}")
+            val failShot = debugShot("no_craft_${card.name}")
+            recordCraftFailure(
+                card.name, "open_craft_failed",
+                "Không mở được màn hình chế tác", failShot
+            )
             back(); sleep(1500)
             return false
         }
         debugShot("craft_open_${card.name}")
 
         // select the top (pinned) blueprint — first list row
-        if (!tapAndWait(414, 302)) return false
+        if (!tapAndWait(414, 302)) {
+            recordCraftFailure(
+                card.name, "select_blueprint_tap",
+                "Không chạm được vào bản vẽ chế tác đầu tiên", debugShot("blueprint_tap_fail_${card.name}")
+            )
+            return false
+        }
 
         // re-verify we are still on the blueprint picker before touching the button
         val pick = awaitForgeFrame("${card.name} pinned blueprint", 6000, 2) {
@@ -3184,6 +3250,11 @@ class FlowEngine(private val svc: BridgeService) {
         }
         if (pick == null) {
             log("${card.name}: mat context craft screen — bo qua")
+            val failShot = debugShot("craft_lost_${card.name}")
+            recordCraftFailure(
+                card.name, "craft_screen_lost",
+                "Mất màn hình chế tác sau khi chọn bản vẽ", failShot
+            )
             back(); sleep(1500)
             return false
         }
@@ -3200,7 +3271,11 @@ class FlowEngine(private val svc: BridgeService) {
             // grey/red button = IN USE (busy), STOP (already producing) or EARNINGS
             // (unclaimed). Every one of those must NOT be tapped.
             log("${card.name}: nut hanh dong khong bat (IN USE/STOP) — KHONG bam, bo qua")
-            debugShot("craft_blocked_${card.name}")
+            val failShot = debugShot("craft_blocked_${card.name}")
+            recordCraftFailure(
+                card.name, "action_button_disabled",
+                "Nút chế tác bị khóa (IN USE / STOP / chưa nhận đồ)", failShot
+            )
             back(); sleep(1500)
             return false
         }
@@ -3225,33 +3300,62 @@ class FlowEngine(private val svc: BridgeService) {
         val insufficient = pickState.second
         if (!insufficient && !pickState.third) {
             log("${card.name}: khong xac nhan duoc PRODUCE/QUICK REFILL — dung")
+            val failShot = debugShot("craft_unknown_btn_${card.name}")
+            recordCraftFailure(
+                card.name, "action_button_unknown",
+                "Không nhận diện được nút PRODUCE hoặc QUICK REFILL", failShot
+            )
             return false
         }
         log("${card.name}: insufficient=$insufficient btn=(${btn.cx},${btn.cy})")
         craftEvent("craft_action", "refillNeeded" to insufficient)
-        if (!craftTap(if (insufficient) "quick_refill_open" else "produce", btn.cx, btn.cy)) return false
+        if (!craftTap(if (insufficient) "quick_refill_open" else "produce", btn.cx, btn.cy)) {
+            recordCraftFailure(
+                card.name, "craft_action_tap",
+                "Không bấm được nút PRODUCE / QUICK REFILL", debugShot("craft_tap_fail_${card.name}")
+            )
+            return false
+        }
 
         if (insufficient) {
             val shot = awaitForgeFrame("${card.name} refill popup", 7000) { fillAllOpen(it) }
             craftEvent("refill_popup", "seen" to (shot != null))
             if (shot == null) {
-                craftEvent("craft_failed", "stage" to "refill_popup", "screenshot" to craftEvidence("no_fillall"))
+                val ev = craftEvidence("no_fillall")
+                craftEvent("craft_failed", "stage" to "refill_popup", "screenshot" to ev)
                 log("${card.name}: khong thay popup FILL ALL — KHONG mua")
-                debugShot("no_fillall_${card.name}")
+                val dbgShot = debugShot("no_fillall_${card.name}")
+                recordCraftFailure(
+                    card.name, "refill_popup_missing",
+                    "Không mở được popup mua nguyên liệu (FILL ALL)",
+                    craftEvidenceFile(ev) ?: dbgShot
+                )
                 back(); sleep(1500)
                 return false
             }
             val confirm = fillAllConfirmButton(shot)
             if (confirm == null) {
+                val ev = craftEvidence("refill_confirm_missing", shot)
                 recycle(shot)
-                craftEvent("craft_failed", "stage" to "refill_confirm_missing")
+                craftEvent("craft_failed", "stage" to "refill_confirm_missing", "screenshot" to ev)
+                recordCraftFailure(
+                    card.name, "refill_confirm_missing",
+                    "Không thấy nút xác nhận tổng giá trong popup FILL ALL",
+                    craftEvidenceFile(ev)
+                )
                 return false
             }
             craftEvent("refill_popup_observed", "confirmX" to confirm.cx, "confirmY" to confirm.cy,
                 "screenshot" to craftEvidence("refill_popup_before_confirm", shot))
             recycle(shot)
             log("FILL ALL: bam nut tong gia de mua cac nguyen lieu")
-            if (!craftTap("refill_confirm", confirm.cx, confirm.cy, 180L)) return false
+            if (!craftTap("refill_confirm", confirm.cx, confirm.cy, 180L)) {
+                recordCraftFailure(
+                    card.name, "refill_confirm_tap",
+                    "Không bấm được nút mua nguyên liệu trong FILL ALL", debugShot("refill_tap_fail_${card.name}")
+                )
+                return false
+            }
             // A sold-out offer can open NEW PRICING before the recipe is ready.
             // Its remaining materials need Select All and another price confirmation.
             fun readyToProduce(screen: Bitmap): Boolean = forgeMatch(screen, "craft_filters", 0.80) != null &&
@@ -3322,7 +3426,13 @@ class FlowEngine(private val svc: BridgeService) {
                 } finally { recycle(stillOpen) }
                 if (retry != null) {
                     log("${card.name}: FILL ALL van mo voi nut xanh — thu confirm lai mot lan")
-                    if (!craftTap("refill_confirm_retry", retry.cx, retry.cy, 180L)) return false
+                    if (!craftTap("refill_confirm_retry", retry.cx, retry.cy, 180L)) {
+                        recordCraftFailure(
+                            card.name, "refill_confirm_retry_tap",
+                            "Không bấm lại được nút mua nguyên liệu trong FILL ALL", debugShot("refill_retry_fail_${card.name}")
+                        )
+                        return false
+                    }
                     afterBuy = awaitForgeFrame("${card.name} produce after refill retry", 12000, 2) {
                         readyToProduce(it) || newPricingOpen(it) || purchaseModalClose(it) != null
                     }
@@ -3338,13 +3448,25 @@ class FlowEngine(private val svc: BridgeService) {
                     "screenshot" to craftEvidence("new_pricing_${pricingAttempt}_before", afterBuy))
                 val alreadySelected = allPricingMaterialsSelected(afterBuy!!)
                 craftEvent("new_pricing_select_all_state", "pricingAttempt" to pricingAttempt, "selected" to alreadySelected)
-                if (!alreadySelected && !craftTap("new_pricing_select_all", cx(450), 870, 160L)) return false
+                if (!alreadySelected && !craftTap("new_pricing_select_all", cx(450), 870, 160L)) {
+                    recordCraftFailure(
+                        card.name, "new_pricing_select_all_tap",
+                        "Không chọn được Select All trong popup NEW PRICING", debugShot("new_pricing_fail_${card.name}")
+                    )
+                    return false
+                }
                 val selected = awaitForgeFrame("${card.name} new pricing selection $pricingAttempt", 3000, 2) {
                     newPricingOpen(it) && allPricingMaterialsSelected(it)
                 }
                 if (selected == null) {
+                    val ev = craftEvidence("new_pricing_${pricingAttempt}_selection_failed")
                     craftEvent("craft_failed", "stage" to "new_pricing_selection", "pricingAttempt" to pricingAttempt,
-                        "screenshot" to craftEvidence("new_pricing_${pricingAttempt}_selection_failed"))
+                        "screenshot" to ev)
+                    recordCraftFailure(
+                        card.name, "new_pricing_selection",
+                        "Không chọn được nguyên liệu trong popup cập nhật giá (NEW PRICING)",
+                        craftEvidenceFile(ev)
+                    )
                     return false
                 }
                 val updatedPrice = fillAllConfirmButton(selected)
@@ -3353,11 +3475,23 @@ class FlowEngine(private val svc: BridgeService) {
                     "screenshot" to craftEvidence("new_pricing_${pricingAttempt}_selected", selected))
                 recycle(selected)
                 if (updatedPrice == null) {
+                    val ev = craftEvidence("new_pricing_${pricingAttempt}_no_confirm")
                     craftEvent("craft_failed", "stage" to "new_pricing_confirm_missing", "pricingAttempt" to pricingAttempt,
-                        "screenshot" to craftEvidence("new_pricing_${pricingAttempt}_no_confirm"))
+                        "screenshot" to ev)
+                    recordCraftFailure(
+                        card.name, "new_pricing_confirm_missing",
+                        "Không thấy nút xác nhận giá mới (NEW PRICING)",
+                        craftEvidenceFile(ev)
+                    )
                     return false
                 }
-                if (!craftTap("new_pricing_confirm", updatedPrice.cx, updatedPrice.cy, 180L)) return false
+                if (!craftTap("new_pricing_confirm", updatedPrice.cx, updatedPrice.cy, 180L)) {
+                    recordCraftFailure(
+                        card.name, "new_pricing_confirm_tap",
+                        "Không bấm được nút xác nhận giá mới (NEW PRICING)", debugShot("new_pricing_confirm_fail_${card.name}")
+                    )
+                    return false
+                }
                 recycle(afterBuy)
                 afterBuy = awaitForgeFrame("${card.name} produce after new pricing $pricingAttempt", 12000, 2) {
                     readyToProduce(it) || purchaseModalClose(it) != null ||
@@ -3373,7 +3507,13 @@ class FlowEngine(private val svc: BridgeService) {
             }
             val close = afterBuy?.takeUnless { readyToProduce(it) }?.let { purchaseModalClose(it) }
             if (close != null) {
-                if (!craftTap("purchase_popup_close", close.cx, close.cy)) return false
+                if (!craftTap("purchase_popup_close", close.cx, close.cy)) {
+                    recordCraftFailure(
+                        card.name, "purchase_popup_close",
+                        "Không đóng được popup sau khi mua nguyên liệu", debugShot("purchase_popup_fail_${card.name}")
+                    )
+                    return false
+                }
                 val next = awaitForgeFrame("${card.name} produce after purchase popup", 10000, 2) { readyToProduce(it) }
                 recycle(afterBuy)
                 afterBuy = next
@@ -3390,7 +3530,12 @@ class FlowEngine(private val svc: BridgeService) {
                 craftEvent("craft_failed", "stage" to "produce_missing", "screenState" to failedState,
                     "screenshot" to failureEvidence)
                 log("${card.name}: mua nguyen lieu xong nhung khong thay PRODUCE — dung")
-                debugShot("no_produce_${card.name}")
+                val dbgShot = debugShot("no_produce_${card.name}")
+                recordCraftFailure(
+                    card.name, "produce_missing",
+                    "Mua nguyên liệu (FILL ALL) xong nhưng không thấy nút PRODUCE (nghi kho Stash đầy, thiếu tiền hoặc lỗi chợ)",
+                    craftEvidenceFile(failureEvidence) ?: dbgShot
+                )
                 AccountsStore.setFinish(
                     svc.applicationContext, currentAccount ?: "unknown", card.name,
                     System.currentTimeMillis() + 10 * 60_000L
@@ -3399,7 +3544,13 @@ class FlowEngine(private val svc: BridgeService) {
                 return false
             }
             craftEvent("produce_ready")
-            if (!craftTap("produce_after_refill", produce.cx, produce.cy)) return false
+            if (!craftTap("produce_after_refill", produce.cx, produce.cy)) {
+                recordCraftFailure(
+                    card.name, "produce_tap_failed",
+                    "Không bấm được nút PRODUCE sau khi mua nguyên liệu", debugShot("produce_tap_fail_${card.name}")
+                )
+                return false
+            }
             log("${card.name}: PRODUCE sau refill")
             } finally { recycle(afterBuy) }
         }
@@ -3409,12 +3560,17 @@ class FlowEngine(private val svc: BridgeService) {
             forgeMatch(it, "craft_filters", 0.80) != null && !fillAllOpen(it) && actionButton(it) == null
         }
         val started = startedFrame != null
-        craftEvent("production_confirmed", "started" to started,
-            "screenshot" to if (!started) craftEvidence("craft_unconfirmed") else null)
+        val unconfirmedEvidence = if (!started) craftEvidence("craft_unconfirmed") else null
+        craftEvent("production_confirmed", "started" to started, "screenshot" to unconfirmedEvidence)
         recycle(startedFrame)
         if (!started) {
             log("${card.name}: khong xac nhan duoc craft — KHONG ghi timer")
-            debugShot("craft_unconfirmed_${card.name}")
+            val dbgShot = debugShot("craft_unconfirmed_${card.name}")
+            recordCraftFailure(
+                card.name, "craft_unconfirmed",
+                "Đã bấm PRODUCE nhưng không xác nhận được bắt đầu chế tác (nghi kho Stash đầy hoặc lỗi mạng)",
+                craftEvidenceFile(unconfirmedEvidence) ?: dbgShot
+            )
             // retry soon: the furnace is idle, a long stale finish would hide it
             AccountsStore.setFinish(
                 svc.applicationContext, currentAccount ?: "unknown", card.name,
@@ -3459,7 +3615,14 @@ class FlowEngine(private val svc: BridgeService) {
             val sell = sellArmorOnce(dryRun = !autoSell)
             log("sell armor: $sell")
             craftEvent("armor_sell_result", "autoSell" to autoSell, "result" to sell)
-            if (if (autoSell) sell != "da list 1 armor" else !sell.startsWith("dry-run OK")) return false
+            if (if (autoSell) sell != "da list 1 armor" else !sell.startsWith("dry-run OK")) {
+                val failShot = debugShot("armor_sell_fail")
+                recordCraftFailure(
+                    card.name, "armor_sell_failed",
+                    "Lỗi tự bán giáp sau khi nhận: $sell", failShot
+                )
+                return false
+            }
         } else if (collectFirst && card.name == "armor") {
             log("sell armor: bo qua vi chua xac nhan nhan moi/icon moi/SORT")
         }
@@ -3582,6 +3745,68 @@ class FlowEngine(private val svc: BridgeService) {
 
     /** Active account currently being handled by this engine (for safe stop-on-disable). */
     fun activeAccount(): String? = currentAccount ?: targetAccount
+
+    /** Human-friendly facility label for notifications. */
+    private fun facilityDisplayName(name: String): String = when (name) {
+        "cyber" -> "Tech Center (cyber)"
+        "workbench" -> "Workbench (workbench)"
+        "pharmacy" -> "Pharmacy (pharmacy)"
+        "armor" -> "Armor Bench (armor)"
+        else -> name
+    }
+
+    /**
+     * Permanently disable an account when crafting/collecting fails (e.g. Stash full,
+     * insufficient funds, market refill error) and notify Telegram with the failure
+     * screenshot so the user can clean Stash and re-enable the account manually.
+     */
+    private fun disableAccountAfterCraftFailure(
+        ctx: android.content.Context,
+        account: AccountsStore.Account,
+        failure: CraftFailure
+    ) {
+        val disabled = AccountsStore.setAccountEnabled(ctx, account.label, false)
+        val facLabel = facilityDisplayName(failure.facility)
+        log("forge: ${account.label} — TU DONG TAT account do loi duc do ($facLabel / ${failure.stage}: ${failure.reason}) saved=$disabled")
+        CraftEventLog.record(
+            ctx, "account_auto_disabled_craft_fail", account.label, failure.facility,
+            "stage" to failure.stage,
+            "reason" to failure.reason,
+            "screenshot" to failure.screenshotFile?.name,
+            "disabled" to disabled
+        )
+        if (!Telegram.configured(ctx)) return
+        val display = if (account.name.isNotBlank() && account.name != account.label) {
+            "${account.name} (${account.label})"
+        } else {
+            account.label
+        }
+        val caption = buildString {
+            append("⚠️ Fbot: Đã tự động TẮT tài khoản ").append(display).append('\n')
+            append("Xưởng: ").append(facLabel).append('\n')
+            append("Lý do: ").append(failure.reason).append('\n')
+            append("👉 Hãy vào game kiểm tra/dọn kho đồ (Stash), sau đó bật lại tài khoản trên App hoặc Website.")
+        }.take(950)
+        val shotFile = failure.screenshotFile
+        val appCtx = ctx.applicationContext
+        Thread {
+            try {
+                val bytes = if (shotFile != null && shotFile.isFile) {
+                    try { shotFile.readBytes() } catch (_: Exception) { null }
+                } else null
+                if (bytes != null && bytes.isNotEmpty()) {
+                    val photoRes = Telegram.sendPhotoDetailed(appCtx, bytes, caption)
+                    if (photoRes.outcome == Telegram.Outcome.FAILED) {
+                        Telegram.sendMessage(appCtx, caption)
+                    }
+                } else {
+                    Telegram.sendMessage(appCtx, caption)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("FBOT", "craft-fail telegram notify failed: ${e.message}")
+            }
+        }.apply { isDaemon = true; start() }
+    }
 
     /** Pause an account for 4 hours on login conflict/kick so the bot does not retry repeatedly. */
     private fun pauseAccountForConflict(account: AccountsStore.Account?, reason: String, note: String) {
@@ -3898,6 +4123,7 @@ class FlowEngine(private val svc: BridgeService) {
         forgeMode = true
         holdScreen()
         var sessionReady = false
+        val autoDisabledLabels = mutableListOf<String>()
         try {
             if (AccountsStore.cloudConfigured(ctx)) {
                 try { CloudSync.syncNow(ctx, localOverride = false) } catch (_: Exception) {}
@@ -4134,16 +4360,26 @@ class FlowEngine(private val svc: BridgeService) {
                     val res = runForgeInner(targets)
                     log("forge ${acc.label}: $res")
                     if (res == "stopped") return res
-                    if (!needSkin && AccountsStore.skinEnabled(ctx) && acc.label == skinAcc &&
+                    if (!res.startsWith("ok,")) {
+                        accountFailed = true
+                        failed(acc.label, "forge", res)
+                        val craftFail = lastCraftFailure
+                        if (!stopRequested && craftFail != null &&
+                            !res.startsWith("DUNG: dien thoai dang duoc su dung")
+                        ) {
+                            disableAccountAfterCraftFailure(ctx, acc, craftFail)
+                            autoDisabledLabels.add(acc.label)
+                            needSkin = false
+                        }
+                    }
+                    if (!accountFailed && !needSkin && AccountsStore.skinEnabled(ctx) && acc.label == skinAcc &&
                         System.currentTimeMillis() - AccountsStore.lastSkinScanAt(ctx) >= ForgeScheduler.SKIN_SCAN_INTERVAL_MS
                     ) {
                         needSkin = true
                         log("skin timer became due during forge")
                     }
-                    if (!res.startsWith("ok,")) {
-                        accountFailed = true
-                        failed(acc.label, "forge", res)
-                        if (needSkin) log("${acc.label}: forge incomplete, continue overdue skin scan")
+                    if (accountFailed && needSkin) {
+                        log("${acc.label}: forge incomplete, continue overdue skin scan")
                     }
                 }
 
@@ -4185,6 +4421,11 @@ class FlowEngine(private val svc: BridgeService) {
             log("ERROR: ${e.message}")
             return "error: ${e.message}"
         } finally {
+            if (autoDisabledLabels.isNotEmpty()) {
+                for (lbl in autoDisabledLabels) {
+                    AccountsStore.setAccountEnabled(ctx, lbl, false)
+                }
+            }
             if (sessionReady || foregroundPackage() == "com.garena.game.df") closeGameAfterWork()
             // Replan after completion or failure. The scheduler preserves an explicit Stop.
             try { ForgeScheduler.scheduleNext(ctx) } catch (e: Exception) {}
@@ -4193,7 +4434,31 @@ class FlowEngine(private val svc: BridgeService) {
             running = false
             busy = false
             forgeMode = false
-            CloudSync.syncAsync(ctx, localOverride = false)
+            if (autoDisabledLabels.isEmpty()) {
+                CloudSync.syncAsync(ctx, localOverride = false)
+            } else {
+                val appCtx = ctx.applicationContext
+                val disabledSnapshot = autoDisabledLabels.toList()
+                Thread {
+                    try {
+                        for (lbl in disabledSnapshot) {
+                            AccountsStore.setAccountEnabled(appCtx, lbl, false)
+                        }
+                        val first = CloudSync.syncNow(appCtx, localOverride = true)
+                        // If a concurrent Web edit bumped desired_version mid-run, re-apply
+                        // the auto-disable locally and push once more so D1 reflects OFF.
+                        if (first.ok && first.appliedRemote) {
+                            for (lbl in disabledSnapshot) {
+                                AccountsStore.setAccountEnabled(appCtx, lbl, false)
+                            }
+                            ForgeScheduler.scheduleNext(appCtx)
+                            CloudSync.syncNow(appCtx, localOverride = true, allowFollowupAck = false)
+                        }
+                    } catch (e: Exception) {
+                        android.util.Log.w("FBOT", "cloud sync after auto-disable failed: ${e.message}")
+                    }
+                }.apply { isDaemon = true; start() }
+            }
         }
     }
 
