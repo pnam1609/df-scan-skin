@@ -665,6 +665,9 @@ class FlowEngine(private val svc: BridgeService) {
                 }, screen)
         } finally { recycle(screen) }
         currentAccount = active
+        if (!active.isNullOrBlank()) {
+            AccountsStore.setRetainedSessionAccount(svc.applicationContext, active)
+        }
         return active
     }
 
@@ -685,6 +688,12 @@ class FlowEngine(private val svc: BridgeService) {
             AccountsStore.load(svc.applicationContext).firstOrNull {
                 it.label == accountLabel && it.enabled && it.garenaId.isNotBlank() && it.password.isNotBlank()
             } ?: return false
+        }
+        val blockedRetained = AccountsStore.blockedByRetainedDisabledAccount(svc.applicationContext)
+        if (blockedRetained != null && blockedRetained != accountLabel) {
+            log("CHAN mo game: dang giu session cua $blockedRetained (da tat/tam tat) — khong mo game de tranh da khoi may khac")
+            CraftEventLog.record(svc.applicationContext, "wake_blocked_retained_disabled", blockedRetained, null)
+            return false
         }
         svc.ensureOverlayWindow()
         try {
@@ -736,6 +745,7 @@ class FlowEngine(private val svc: BridgeService) {
                 ?: return false
             if (!loginAccount(acc)) return false
             currentAccount = acc.label
+            AccountsStore.setRetainedSessionAccount(svc.applicationContext, acc.label)
             where = "lobby"
         }
         return where == "lobby" || where == "blacksite"
@@ -846,7 +856,7 @@ class FlowEngine(private val svc: BridgeService) {
     }
 
     /**
-     * Log the current game session out and go HOME (leaves no session behind).
+     * Log the current game session out and cleanly exit the game process (leaves no session behind).
      * Used by the `logout` bridge command after a manual/calibration session.
      */
     fun logoutNow(): String {
@@ -856,8 +866,12 @@ class FlowEngine(private val svc: BridgeService) {
                 back(); sleep(1500)
             }
             val ok = openSettingsLogout()
-            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-            return if (ok) "da logout + HOME" else "logout that bai (da ve HOME)"
+            val exited = exitGameProcess()
+            return when {
+                ok && exited -> "da logout + thoat sach game"
+                ok -> "da logout + ve HOME"
+                else -> "logout that bai (da thoat/ve HOME)"
+            }
         } finally {
             releaseScreen()
         }
@@ -1144,68 +1158,189 @@ class FlowEngine(private val svc: BridgeService) {
         return try { root.packageName?.toString() } finally { root.recycle() }
     }
 
-    /** Stop the supported Android background game process after the whole work pass. */
+    /**
+     * Finalize the current account session according to the Skin Scan policy and cleanly terminate the game:
+     * - Retain session ONLY for `skin_account` while `skin_enabled == true` (and account is enabled & not paused).
+     * - Log out to the Login screen for every other account (and for `skin_account` when `skin_enabled == false`).
+     * - Exit the game cleanly via Delta Force's native "Exit the game? -> OK" dialog (with HOME + kill fallback)
+     *   so the process does not linger alive in RAM and reconnect in the background.
+     */
     private fun closeGameAfterWork(): Boolean {
+        val ctx = svc.applicationContext
         fun failed(reason: String): Boolean {
             log("game stop failed: $reason")
-            CraftEventLog.record(svc.applicationContext, "game_stop_failed", currentAccount, null, "reason" to reason)
+            CraftEventLog.record(ctx, "game_stop_failed", currentAccount, null, "reason" to reason)
             return false
         }
         try {
-            if (stopRequested || loginVerificationRequired(currentAccount)) return false
+            if (loginVerificationRequired(currentAccount)) return false
+            if (stopRequested) {
+                currentAccount?.let { AccountsStore.setRetainedSessionAccount(ctx, it) }
+                return false
+            }
             if (foregroundPackage() != "com.garena.game.df") {
                 log("game stop skipped: game is not foreground")
                 return false
             }
-            val atLobby = backToLobby()
-            if (!atLobby) {
-                val scr = screenshot()
-                val onLoginOrMatchModal = try {
-                    scr != null && (providerLoginVisible(scr) || loginFormVisible() ||
-                        matchOn(scr, "match_elsewhere_title", 0.85) != null)
-                } finally { recycle(scr) }
-                if (!onLoginOrMatchModal) return failed("lobby not reached")
-                log("game stop: dang o man login/popup — ve HOME luon")
-            } else if (currentAccount == null) {
-                identifyLobbySession()
-            }
-            if (stopRequested) return false
-            if (!svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)) return failed("HOME rejected")
-            // Android 14+ restricts killBackgroundProcesses to the caller's own processes,
-            // so returning to HOME is the clean idle exit on API 34+.
-            if (android.os.Build.VERSION.SDK_INT >= 34) {
-                log("game returned to HOME (Android 14+ blocks background process stop)")
+
+            // Stage A: Session Policy (logout unless retained skin-scan account with Skin Scan ON)
+            val preScr = screenshot()
+            val alreadyAtLogin = try {
+                preScr != null && (providerLoginVisible(preScr) || loginFormVisible() ||
+                    matchOn(preScr, "match_elsewhere_title", 0.85) != null)
+            } finally { recycle(preScr) }
+
+            if (alreadyAtLogin) {
+                AccountsStore.setRetainedSessionAccount(ctx, "")
                 currentAccount = null
-                return true
-            }
-            if (svc.checkSelfPermission(android.Manifest.permission.KILL_BACKGROUND_PROCESSES) !=
-                android.content.pm.PackageManager.PERMISSION_GRANTED) return failed("background process stop permission missing")
-            val deadline = android.os.SystemClock.elapsedRealtime() + 5000L
-            var stable = 0
-            while (!stopRequested && android.os.SystemClock.elapsedRealtime() < deadline) {
-                val active = foregroundPackage()
-                stable = if (active != null && active != "com.garena.game.df") stable + 1 else 0
-                if (stable >= 2) {
-                    // Allow the backgrounded game's Activity.onStop to finish before its process is stopped.
-                    Thread.sleep(500)
-                    if (stopRequested || loginVerificationRequired(currentAccount)) return false
-                    val beforeStop = foregroundPackage()
-                    if (beforeStop == null || beforeStop == "com.garena.game.df") return failed("foreground changed before stop")
-                    val manager = svc.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                    manager.killBackgroundProcesses("com.garena.game.df")
-                    log("game background process stop requested by native Android API")
-                    CraftEventLog.record(svc.applicationContext, "game_process_stop_requested", currentAccount, null,
-                        "packageName" to "com.garena.game.df", "androidSdk" to android.os.Build.VERSION.SDK_INT)
+                log("game stop: dang o man login — khong con session")
+            } else {
+                val atLobby = backToLobby()
+                if (!atLobby) {
+                    val scr = screenshot()
+                    val onLoginOrMatchModal = try {
+                        scr != null && (providerLoginVisible(scr) || loginFormVisible() ||
+                            matchOn(scr, "match_elsewhere_title", 0.85) != null)
+                    } finally { recycle(scr) }
+                    if (!onLoginOrMatchModal) return failed("lobby not reached")
+                    AccountsStore.setRetainedSessionAccount(ctx, "")
                     currentAccount = null
-                    return true
+                    log("game stop: dang o man login/popup — thoat game luon")
+                } else {
+                    if (currentAccount == null) {
+                        identifyLobbySession()
+                    }
+                    val sessionAcc = currentAccount
+                    val retain = AccountsStore.shouldRetainSession(ctx, sessionAcc)
+                    if (retain && !sessionAcc.isNullOrBlank()) {
+                        AccountsStore.setRetainedSessionAccount(ctx, sessionAcc)
+                        log("session: giu phien $sessionAcc (scan skin dang bat)")
+                        CraftEventLog.record(ctx, "account_session_retained", sessionAcc, null,
+                            "reason" to "skin_scan_enabled")
+                    } else {
+                        log("session: dang xuat ${sessionAcc ?: "unknown"} ve man login (skin_enabled=${AccountsStore.skinEnabled(ctx)})")
+                        if (openSettingsLogout()) {
+                            AccountsStore.setRetainedSessionAccount(ctx, "")
+                            log("session: da dang xuat ${sessionAcc ?: "unknown"} thanh cong")
+                            CraftEventLog.record(ctx, "account_session_logged_out", sessionAcc, null)
+                        } else {
+                            // Keep retained marker so the guard protects this account if logout failed.
+                            if (!sessionAcc.isNullOrBlank()) {
+                                AccountsStore.setRetainedSessionAccount(ctx, sessionAcc)
+                            }
+                            log("session: dang xuat that bai — van giu bao ve retained session cho ${sessionAcc ?: "unknown"}")
+                            CraftEventLog.record(ctx, "account_session_logout_failed", sessionAcc, null)
+                        }
+                    }
                 }
-                Thread.sleep(350)
             }
             if (stopRequested) return false
-            return failed("game did not leave foreground")
+
+            // Stage B: Cleanly terminate com.garena.game.df process
+            val ok = exitGameProcess()
+            currentAccount = null
+            return ok
         } catch (e: Exception) {
             return failed("${e.javaClass.simpleName}: ${e.message}")
         }
+    }
+
+    /**
+     * Trigger Delta Force's native "Exit the game? -> OK" dialog (closes sockets & terminates process
+     * across Android 11-16 on all OEMs), falling back to HOME + killBackgroundProcesses if needed.
+     */
+    private fun exitGameProcess(): Boolean {
+        val ctx = svc.applicationContext
+        var exitedViaDialog = false
+        for (attempt in 0 until 3) {
+            if (stopRequested || loginVerificationRequired(currentAccount)) return false
+            if (foregroundPackage() != "com.garena.game.df") {
+                exitedViaDialog = true
+                break
+            }
+            // Check if Exit popup is already visible, otherwise press BACK to raise it
+            var popupScr = screenshotOnce()
+            var okMatch = try {
+                if (popupScr != null && matchOn(popupScr, "exit_title", 0.80) != null) {
+                    matchOn(popupScr, "compliance_ok", 0.80)
+                } else null
+            } finally { recycle(popupScr) }
+
+            if (okMatch == null) {
+                back()
+                val waitDeadline = android.os.SystemClock.elapsedRealtime() + 4000L
+                while (!stopRequested && android.os.SystemClock.elapsedRealtime() < waitDeadline) {
+                    if (foregroundPackage() != "com.garena.game.df") {
+                        exitedViaDialog = true
+                        break
+                    }
+                    val s = screenshotOnce()
+                    okMatch = try {
+                        if (s != null && matchOn(s, "exit_title", 0.80) != null) {
+                            matchOn(s, "compliance_ok", 0.80)
+                        } else null
+                    } finally { recycle(s) }
+                    if (okMatch != null) break
+                    sleep(400)
+                }
+            }
+            if (exitedViaDialog) break
+            if (okMatch != null) {
+                log("game exit: thay popup Exit the game — bam OK (${okMatch.cx},${okMatch.cy})")
+                tapAndWait(okMatch.cx, okMatch.cy)
+                val leaveDeadline = android.os.SystemClock.elapsedRealtime() + 8000L
+                while (!stopRequested && android.os.SystemClock.elapsedRealtime() < leaveDeadline) {
+                    if (foregroundPackage() != "com.garena.game.df") {
+                        exitedViaDialog = true
+                        break
+                    }
+                    sleep(400)
+                }
+                if (exitedViaDialog) break
+            }
+        }
+
+        if (exitedViaDialog) {
+            log("game exited cleanly via native Exit dialog")
+            CraftEventLog.record(ctx, "game_exited_via_dialog", currentAccount, null,
+                "packageName" to "com.garena.game.df", "androidSdk" to android.os.Build.VERSION.SDK_INT)
+            sleep(1200)
+            tryKillBackgroundGame(ctx)
+            return true
+        }
+
+        // Fallback: return to HOME and request native background stop
+        if (!svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)) {
+            log("game stop failed: HOME rejected")
+            return false
+        }
+        val deadline = android.os.SystemClock.elapsedRealtime() + 5000L
+        var stable = 0
+        while (!stopRequested && android.os.SystemClock.elapsedRealtime() < deadline) {
+            val active = foregroundPackage()
+            stable = if (active != null && active != "com.garena.game.df") stable + 1 else 0
+            if (stable >= 2) {
+                sleep(1200)
+                if (stopRequested || loginVerificationRequired(currentAccount)) return false
+                tryKillBackgroundGame(ctx)
+                log("game background process stop requested by native Android API (fallback)")
+                CraftEventLog.record(ctx, "game_process_stop_requested", currentAccount, null,
+                    "packageName" to "com.garena.game.df", "androidSdk" to android.os.Build.VERSION.SDK_INT)
+                return true
+            }
+            sleep(350)
+        }
+        return false
+    }
+
+    private fun tryKillBackgroundGame(ctx: android.content.Context) {
+        if (android.os.Build.VERSION.SDK_INT >= 34) return
+        if (svc.checkSelfPermission(android.Manifest.permission.KILL_BACKGROUND_PROCESSES) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        try {
+            val manager = svc.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            manager.killBackgroundProcesses("com.garena.game.df")
+        } catch (_: Exception) {}
     }
 
     /** Close the current game without logging out, crafting, scanning or changing the schedule. */
@@ -3375,7 +3510,11 @@ class FlowEngine(private val svc: BridgeService) {
                 if (!tapAndWait(confirm.cx, confirm.cy)) return false
             }
         } finally { recycle(confirmation) }
-        return waitLoginScreen()
+        val reachedLogin = waitLoginScreen()
+        if (reachedLogin) {
+            AccountsStore.setRetainedSessionAccount(svc.applicationContext, "")
+        }
+        return reachedLogin
     }
 
     /** Report observed human verification and leave its controls untouched. */
@@ -3481,6 +3620,7 @@ class FlowEngine(private val svc: BridgeService) {
             matchOn(it, "match_elsewhere_title", 0.85) == null
         }
         recycle(closed)
+        AccountsStore.setRetainedSessionAccount(svc.applicationContext, "")
         pauseAccountForConflict(account, "active_match_elsewhere", "đang trong trận ở máy khác (đã bấm CANCEL LOGIN)")
         return true
     }
@@ -3763,15 +3903,50 @@ class FlowEngine(private val svc: BridgeService) {
                 try { CloudSync.syncNow(ctx, localOverride = false) } catch (_: Exception) {}
                 if (stopRequested) return "stopped"
             }
-            val accounts = AccountsStore.load(ctx)
+            val accountsRaw = AccountsStore.load(ctx)
                 .filter { it.enabled && it.garenaId.isNotBlank() && it.password.isNotBlank() }
-            if (accounts.isEmpty()) return "khong co account nao"
+            if (accountsRaw.isEmpty()) return "khong co account nao"
             val finishes = AccountsStore.finishTimes(ctx)
             val now0 = System.currentTimeMillis()
+            val skinOn = AccountsStore.skinEnabled(ctx)
             val skinAcc = AccountsStore.skinAccount(ctx)
-            val skinDue = AccountsStore.skinEnabled(ctx) &&
+            val skinDue = skinOn &&
                 now0 - AccountsStore.lastSkinScanAt(ctx) >= ForgeScheduler.SKIN_SCAN_INTERVAL_MS
-            log("=== runAllAccounts: ${accounts.size} accounts, forceAll=$forceAll, skinDue=$skinDue ===")
+
+            // When Skin Scan is ON, run the designated skin account LAST so its session
+            // can be retained cleanly at the end of the pass without re-logging every 28 min.
+            val accounts = if (skinOn) {
+                accountsRaw.sortedBy { if (it.label == skinAcc) 1 else 0 }
+            } else {
+                accountsRaw
+            }
+            log("=== runAllAccounts: ${accounts.size} accounts, forceAll=$forceAll, skinOn=$skinOn, skinDue=$skinDue ===")
+
+            val pauses = AccountsStore.accountPauses(ctx, now0)
+            val anyDue = accounts.any { acc ->
+                val paused = acc.label in pauses && !forceAll
+                if (paused) false else {
+                    val hasDueFac = forceAll || facilities.any { card ->
+                        val t = finishes["${acc.label}|${card.name}"]
+                        t == null || t <= now0 + DUE_EARLY_MS
+                    }
+                    val hasSkin = skinOn && acc.label == skinAcc && skinDue
+                    hasDueFac || hasSkin
+                }
+            }
+            if (!anyDue) {
+                log("khong co tai khoan nao toi han — KHONG mo game")
+                return "khong co lo nao toi han"
+            }
+
+            // Retained-session safety guard: never open the game if it still holds a logged-in
+            // session for an account the user disabled or paused (opening would auto-reconnect & kick them).
+            val blockedRetained = AccountsStore.blockedByRetainedDisabledAccount(ctx, now0)
+            if (blockedRetained != null) {
+                log("CHAN mo game: may dang giu session cua $blockedRetained nhung acc nay dang tat/tam tat — bo qua luot de tranh da khoi may khac")
+                CraftEventLog.record(ctx, "wake_blocked_retained_disabled", blockedRetained, null)
+                return "CHAN: dang giu session $blockedRetained (da tat)"
+            }
 
             val passId = System.currentTimeMillis()
             var attempted = 0
@@ -3784,9 +3959,6 @@ class FlowEngine(private val svc: BridgeService) {
                     "passId" to passId, "stage" to stage, "detail" to detail)
             }
 
-            // Reuse a verified matching lobby; switch only for another account's due work.
-            // Stop the game once all due accounts finish, without an explicit logout.
-            val pauses = AccountsStore.accountPauses(ctx, now0)
             for ((index, acc) in accounts.withIndex()) {
                 if (stopRequested) return "stopped"
                 val pause = pauses[acc.label]
@@ -3953,6 +4125,7 @@ class FlowEngine(private val svc: BridgeService) {
                     }
                 }
                 currentAccount = acc.label
+                AccountsStore.setRetainedSessionAccount(ctx, acc.label)
                 sessionReady = true
 
                 // NOTE: call the inner flow directly — runForge() would refuse
@@ -3993,10 +4166,9 @@ class FlowEngine(private val svc: BridgeService) {
                 }
 
                 if (backToLobby()) {
-                    log("${acc.label}: session retained in lobby")
-                    CraftEventLog.record(ctx, "account_session_retained", acc.label, null, "passId" to passId)
+                    log("${acc.label}: back to lobby")
                 } else {
-                    log("${acc.label}: session retained; chua ve duoc lobby")
+                    log("${acc.label}: chua ve duoc lobby")
                 }
                 if (!accountFailed) {
                     completed++
@@ -4013,7 +4185,7 @@ class FlowEngine(private val svc: BridgeService) {
             log("ERROR: ${e.message}")
             return "error: ${e.message}"
         } finally {
-            if (sessionReady) closeGameAfterWork()
+            if (sessionReady || foregroundPackage() == "com.garena.game.df") closeGameAfterWork()
             // Replan after completion or failure. The scheduler preserves an explicit Stop.
             try { ForgeScheduler.scheduleNext(ctx) } catch (e: Exception) {}
             releaseScreen()

@@ -294,4 +294,44 @@ object AccountsStore {
         if (lastSyncAt > 0L) edit.putLong("cloud_last_sync_at", lastSyncAt)
         edit.apply()
     }
+
+    // ---------------- retained game session guard ----------------
+
+    /** Account label currently left logged into Delta Force on this phone ("" = logged out). */
+    fun retainedSessionAccount(ctx: Context): String =
+        (ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("retained_session_account", "") ?: "").trim()
+
+    fun setRetainedSessionAccount(ctx: Context, label: String) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("retained_session_account", label.trim()).commit()
+    }
+
+    /**
+     * Retain the in-game Garena session ONLY for the designated skin-scan account
+     * while the Skin Scan toggle is ON and that account itself is enabled & not 4h-paused.
+     * Every other account (and the skin account when Skin Scan is OFF) MUST log out.
+     */
+    fun shouldRetainSession(ctx: Context, label: String?): Boolean {
+        val clean = label?.trim().orEmpty()
+        if (clean.isBlank()) return false
+        if (!skinEnabled(ctx)) return false
+        if (clean != skinAccount(ctx)) return false
+        val acc = load(ctx).firstOrNull { it.label == clean } ?: return false
+        if (!acc.enabled) return false
+        if (clean in accountPauses(ctx)) return false
+        return true
+    }
+
+    /**
+     * Returns the retained account label if launching the game right now would silently
+     * reconnect to an account the user has disabled or paused (which would kick them on another device).
+     */
+    fun blockedByRetainedDisabledAccount(ctx: Context, now: Long = System.currentTimeMillis()): String? {
+        val retained = retainedSessionAccount(ctx)
+        if (retained.isBlank()) return null
+        val acc = load(ctx).firstOrNull { it.label == retained }
+        val pauses = accountPauses(ctx, now)
+        if (acc == null || !acc.enabled || retained in pauses) return retained
+        return null
+    }
 }

@@ -266,55 +266,44 @@ class WakeReceiver : BroadcastReceiver() {
         val fullPass = reason == "cap"
         android.util.Log.i("FBOT", "alarm fired ($reason) — starting forge loop, fullPass=$fullPass")
 
-        if (BridgeService.instance == null) {
+        val svc = BridgeService.instance
+        if (svc == null) {
             handleServiceOff(context, reason, "before_launch")
             return
         }
-        if (FlowEngine.busy) {
+        if (FlowEngine.busy || svc.engine?.running == true) {
             android.util.Log.i("FBOT", "wake: dang co run khac — bo qua luot nay")
             ForgeScheduler.scheduleAt(context, System.currentTimeMillis() + 5 * 60_000L, "retry")
             return
         }
 
-        try {
-            val i = Intent().setClassName(
-                "com.garena.game.df", "com.epicgames.ue4.GameActivity"
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(i)
-        } catch (e: Exception) {
-            android.util.Log.e("FBOT", "start game fail", e)
-        }
+        // Never launch com.garena.game.df blindly before Cloud sync, due-account checks,
+        // and the retained-session safety guard run inside FlowEngine.runAllAccounts().
+        val appCtx = context.applicationContext
+        Notifier.clearServiceOff(appCtx)
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        val handoffLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "FBOT:wake_handoff")
+            .apply { acquire(60_000L) }
 
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            if (!ForgeScheduler.isCurrentWake(context, generation)) return@postDelayed
-            val svc = BridgeService.instance
-            if (svc == null) {
-                handleServiceOff(context, reason, "after_launch")
-                return@postDelayed
-            }
-            Notifier.clearServiceOff(context)
-            if (FlowEngine.busy) {
-                // a manual/bridge run is already driving the UI — never fight it
-                android.util.Log.i("FBOT", "wake: dang co run khac — bo qua luot nay")
-                ForgeScheduler.scheduleAt(context, System.currentTimeMillis() + 5 * 60_000L, "retry")
-                return@postDelayed
-            }
-            ForgeScheduler.launchWakeIfCurrent(context, generation) {
-                val engine = FlowEngine(svc)
-                svc.engine = engine // publish before the worker so Stop can reach it immediately
-                Thread {
-                    if (!ForgeScheduler.isCurrentWake(context, generation) || engine.stopRequested) return@Thread
-                    try {
-                        val res = engine.runAllAccounts(context, forceAll = fullPass)
-                        android.util.Log.i("FBOT", "loop result: $res")
-                    } catch (t: Throwable) {
-                        android.util.Log.e("FBOT", "wake loop crashed", t)
-                    } finally {
-                        ForgeScheduler.scheduleNext(context)
-                    }
-                }.start()
-            }
-        }, 90_000L)
+        val launched = ForgeScheduler.launchWakeIfCurrent(appCtx, generation) {
+            val engine = FlowEngine(svc)
+            svc.engine = engine // publish before the worker so Stop can reach it immediately
+            Thread {
+                try {
+                    if (!ForgeScheduler.isCurrentWake(appCtx, generation) || engine.stopRequested) return@Thread
+                    val res = engine.runAllAccounts(appCtx, forceAll = fullPass)
+                    android.util.Log.i("FBOT", "loop result: $res")
+                } catch (t: Throwable) {
+                    android.util.Log.e("FBOT", "wake loop crashed", t)
+                } finally {
+                    try { if (handoffLock.isHeld) handoffLock.release() } catch (_: Exception) {}
+                    ForgeScheduler.scheduleNext(appCtx)
+                }
+            }.apply { isDaemon = true; start() }
+        }
+        if (!launched) {
+            try { if (handoffLock.isHeld) handoffLock.release() } catch (_: Exception) {}
+        }
     }
 }
 

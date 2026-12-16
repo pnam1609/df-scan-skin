@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Lock, LogOut, RefreshCw } from 'lucide-react';
 import { api, type GameAccount, type User } from '../api';
 import {
@@ -7,6 +7,8 @@ import {
   formatAgo,
   isDeviceOnline,
   StatusBadge,
+  ToastViewport,
+  type ToastItem,
 } from '../components/UiKit';
 
 export function MemberDashboard({
@@ -21,7 +23,8 @@ export function MemberDashboard({
   const [accounts, setAccounts] = useState<GameAccount[]>([]);
   const [nowMs, setNowMs] = useState(Date.now());
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState('');
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeq = useRef(0);
 
   // Self-edit Web account form
   const [username, setUsername] = useState(user.username);
@@ -29,19 +32,29 @@ export function MemberDashboard({
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [showNewPw, setShowNewPw] = useState(false);
-  const [profileMsg, setProfileMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((cur) => cur.filter((t) => t.id !== id));
+  }, []);
+
+  const flash = useCallback((message: string, variant: ToastItem['variant'] = 'info') => {
+    const id = ++toastSeq.current;
+    setToasts((cur) => [...cur.slice(-3), { id, message, variant }]);
+    window.setTimeout(() => {
+      setToasts((cur) => cur.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
 
   const load = useCallback(async () => {
     try {
       const res = await api.listAccounts();
       setAccounts(res.accounts);
       setNowMs(Date.now());
-      setError('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không tải được dữ liệu.');
+      flash(err instanceof Error ? err.message : 'Không tải được dữ liệu.', 'error');
     }
-  }, []);
+  }, [flash]);
 
   useEffect(() => {
     load();
@@ -54,8 +67,12 @@ export function MemberDashboard({
     try {
       const res = await api.toggleAccount(acc.id, next);
       setAccounts((prev) => prev.map((a) => (a.id === acc.id ? res.account : a)));
+      flash(
+        `${next ? 'Đã bật' : 'Đã tắt'} ${acc.display_name} — điện thoại sẽ tự đồng bộ.`,
+        'success'
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không đổi được trạng thái.');
+      flash(err instanceof Error ? err.message : 'Không đổi được trạng thái.', 'error');
     } finally {
       setBusyId(null);
     }
@@ -66,8 +83,9 @@ export function MemberDashboard({
     try {
       const res = await api.resumeAccount(acc.id);
       setAccounts((prev) => prev.map((a) => (a.id === acc.id ? res.account : a)));
+      flash(`Đã gửi yêu cầu gỡ tạm tắt 4h cho ${acc.display_name}.`, 'success');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không gỡ được tạm tắt.');
+      flash(err instanceof Error ? err.message : 'Không gỡ được tạm tắt.', 'error');
     } finally {
       setBusyId(null);
     }
@@ -75,7 +93,6 @@ export function MemberDashboard({
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
-    setProfileMsg(null);
     setSavingProfile(true);
     try {
       const res = await api.updateMe({
@@ -87,12 +104,9 @@ export function MemberDashboard({
       onUserUpdated(res.user);
       setCurPw('');
       setNewPw('');
-      setProfileMsg({ ok: true, text: 'Đã cập nhật tài khoản Web thành công.' });
+      flash('Đã cập nhật tài khoản Web thành công.', 'success');
     } catch (err) {
-      setProfileMsg({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Cập nhật thất bại.',
-      });
+      flash(err instanceof Error ? err.message : 'Cập nhật thất bại.', 'error');
     } finally {
       setSavingProfile(false);
     }
@@ -137,46 +151,42 @@ export function MemberDashboard({
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
-        {/* Left: Owned Game Accounts */}
-        <section className="space-y-4 lg:col-span-7">
-          {primaryDev && (
-            <div className="flex items-center justify-between rounded-xl border border-[#243044] bg-[#131A26] px-3.5 py-2.5 sm:hidden">
-              <StatusBadge
-                variant={online ? 'active' : 'disabled'}
-                label={`${primaryDev.device_name}: ${online ? 'Online' : 'Offline'}`}
-              />
-              <span className="text-[11px] text-[#94A3B8]">
-                Sync {formatAgo(primaryDev.device_last_seen_at, nowMs)}
-              </span>
-            </div>
-          )}
+      <main
+        className={
+          accounts.length > 0
+            ? 'mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12'
+            : 'mx-auto max-w-xl space-y-4 px-4 py-6 sm:px-6'
+        }
+      >
+        {/* Left: Owned Game Accounts (collapsed into a compact banner when empty) */}
+        {accounts.length > 0 ? (
+          <section className="space-y-4 lg:col-span-7">
+            {primaryDev && (
+              <div className="flex items-center justify-between rounded-xl border border-[#243044] bg-[#131A26] px-3.5 py-2.5 sm:hidden">
+                <StatusBadge
+                  variant={online ? 'active' : 'disabled'}
+                  label={`${primaryDev.device_name}: ${online ? 'Online' : 'Offline'}`}
+                />
+                <span className="text-[11px] text-[#94A3B8]">
+                  Sync {formatAgo(primaryDev.device_last_seen_at, nowMs)}
+                </span>
+              </div>
+            )}
 
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-bold text-[#F1F5F9]">
-              Tài khoản game của bạn ({accounts.length})
-            </h2>
-            <button
-              type="button"
-              onClick={load}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#243044] bg-[#131A26] px-2.5 py-1 text-[11.5px] font-medium text-[#94A3B8] hover:text-[#F1F5F9]"
-            >
-              <RefreshCw size={12} />
-              Làm mới
-            </button>
-          </div>
-
-          {error && (
-            <div className="rounded-xl border border-[#B91C1C] bg-[#2E1216] px-3.5 py-2.5 text-[12px] text-[#FCA5A5]">
-              {error}
+            <div className="flex items-center justify-between">
+              <h2 className="text-[15px] font-bold text-[#F1F5F9]">
+                Tài khoản game của bạn ({accounts.length})
+              </h2>
+              <button
+                type="button"
+                onClick={load}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#243044] bg-[#131A26] px-2.5 py-1 text-[11.5px] font-medium text-[#94A3B8] hover:text-[#F1F5F9]"
+              >
+                <RefreshCw size={12} />
+                Làm mới
+              </button>
             </div>
-          )}
 
-          {accounts.length === 0 ? (
-            <div className="rounded-2xl border border-[#243044] bg-[#131A26] p-6 text-center text-[13px] text-[#94A3B8]">
-              Tài khoản Web của bạn chưa được gán với tài khoản game nào. Hãy nhờ Admin gán hoặc đồng bộ từ app điện thoại.
-            </div>
-          ) : (
             <div className="space-y-3">
               {accounts.map((acc) => (
                 <AccountCard
@@ -189,19 +199,33 @@ export function MemberDashboard({
                 />
               ))}
             </div>
-          )}
 
-          <div className="flex items-start gap-2 rounded-xl border border-[#243044] bg-[#131A26] px-3.5 py-3 text-[11.5px] text-[#94A3B8]">
-            <Lock size={14} className="mt-0.5 shrink-0 text-[#64748B]" />
+            <div className="flex items-start gap-2 rounded-xl border border-[#243044] bg-[#131A26] px-3.5 py-3 text-[11.5px] text-[#94A3B8]">
+              <Lock size={14} className="mt-0.5 shrink-0 text-[#64748B]" />
+              <span>
+                Quyền <strong>Member</strong> chỉ xem và bật/tắt các tài khoản game được gán cho bạn.
+                Khi bạn tắt trên Web, điện thoại sẽ đồng bộ trong tối đa 60 giây (hoặc ngay trước khi mở game) và dừng tài khoản đó an toàn.
+              </span>
+            </div>
+          </section>
+        ) : (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#243044] bg-[#131A26] px-4 py-3 text-[12px] text-[#94A3B8]">
             <span>
-              Quyền <strong>Member</strong> chỉ xem và bật/tắt các tài khoản game được gán cho bạn.
-              Khi bạn tắt trên Web, điện thoại sẽ đồng bộ trong tối đa 60 giây (hoặc ngay trước khi mở game) và dừng tài khoản đó an toàn.
+              Chưa có tài khoản game nào được gán cho <strong>@{user.username}</strong>. Hãy nhờ Admin gán hoặc đồng bộ từ app điện thoại.
             </span>
+            <button
+              type="button"
+              onClick={load}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-[#243044] bg-[#1A2332] px-2.5 py-1 text-[11.5px] font-medium text-[#94A3B8] hover:text-[#F1F5F9]"
+            >
+              <RefreshCw size={12} />
+              Làm mới
+            </button>
           </div>
-        </section>
+        )}
 
         {/* Right: Self-Edit Web Account Profile & Password */}
-        <section className="lg:col-span-5">
+        <section className={accounts.length > 0 ? 'lg:col-span-5' : ''}>
           <div className="rounded-2xl border border-[#243044] bg-[#131A26] p-5">
             <h2 className="text-[15px] font-bold text-[#F1F5F9]">Tài khoản Web của tôi</h2>
             <p className="mt-0.5 text-[11.5px] text-[#94A3B8]">
@@ -274,18 +298,6 @@ export function MemberDashboard({
                 </p>
               </div>
 
-              {profileMsg && (
-                <div
-                  className={`rounded-lg border px-3 py-2 text-[12px] ${
-                    profileMsg.ok
-                      ? 'border-[#059669] bg-[#0A2A22] text-[#34D399]'
-                      : 'border-[#B91C1C] bg-[#2E1216] text-[#FCA5A5]'
-                  }`}
-                >
-                  {profileMsg.text}
-                </div>
-              )}
-
               <button
                 type="submit"
                 disabled={savingProfile}
@@ -297,6 +309,8 @@ export function MemberDashboard({
           </div>
         </section>
       </main>
+
+      <ToastViewport toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

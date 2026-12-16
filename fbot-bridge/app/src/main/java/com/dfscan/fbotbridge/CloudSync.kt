@@ -345,13 +345,6 @@ object CloudSync {
             "run_all" -> {
                 val svc = BridgeService.instance ?: return
                 if (FlowEngine.busy || svc.engine?.running == true) return
-                try {
-                    svc.ensureOverlayWindow()
-                    svc.startActivity(
-                        Intent().setClassName("com.garena.game.df", "com.epicgames.ue4.GameActivity")
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                } catch (_: Exception) {}
                 val eng = FlowEngine(svc)
                 svc.engine = eng
                 Thread {

@@ -1,6 +1,62 @@
 import React from 'react';
-import { Clock, Lock, RefreshCw, Shield, User as UserIcon } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Info, Lock, RefreshCw, Shield, User as UserIcon, X } from 'lucide-react';
 import type { GameAccount } from '../api';
+
+export interface ToastItem {
+  id: number;
+  message: string;
+  variant: 'info' | 'success' | 'error';
+}
+
+const TOAST_STYLES: Record<ToastItem['variant'], string> = {
+  info: 'border-[#0EA5E9] bg-[#0C2D42]/95 text-[#38BDF8]',
+  success: 'border-[#059669] bg-[#0A2A22]/95 text-[#34D399]',
+  error: 'border-[#B91C1C] bg-[#2E1216]/95 text-[#FCA5A5]',
+};
+
+export function ToastViewport({
+  toasts,
+  onDismiss,
+}: {
+  toasts: ToastItem[];
+  onDismiss: (id: number) => void;
+}) {
+  if (toasts.length === 0) return null;
+  return (
+    <div
+      aria-live="polite"
+      className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2 sm:right-5 sm:bottom-5"
+    >
+      {toasts.map((t) => (
+        <div
+          key={t.id}
+          role="status"
+          style={{ animation: 'toastIn 0.18s ease-out' }}
+          className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-[12.5px] shadow-xl shadow-black/50 backdrop-blur-md ${TOAST_STYLES[t.variant]}`}
+        >
+          <span className="mt-0.5 shrink-0">
+            {t.variant === 'success' ? (
+              <CheckCircle2 size={15} />
+            ) : t.variant === 'error' ? (
+              <AlertCircle size={15} />
+            ) : (
+              <Info size={15} />
+            )}
+          </span>
+          <span className="flex-1 leading-snug">{t.message}</span>
+          <button
+            type="button"
+            aria-label="Đóng thông báo"
+            onClick={() => onDismiss(t.id)}
+            className="shrink-0 cursor-pointer opacity-75 transition hover:opacity-100"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function BrandEmblem({ size = 34 }: { size?: number }) {
   return (
@@ -202,7 +258,7 @@ export function AccountCard({
           <button
             type="button"
             onClick={onAssignOwnerClick}
-            className="inline-flex items-center gap-1.5 text-left text-[11px] font-semibold text-[#94A3B8] hover:text-[#F1F5F9]"
+            className="inline-flex cursor-pointer items-center gap-1.5 text-left text-[11px] font-semibold text-[#94A3B8] hover:text-[#F1F5F9]"
           >
             <UserIcon size={13} />
             {account.owner_username ? `Chủ: @${account.owner_username}` : 'Chưa gán chủ sở hữu'}

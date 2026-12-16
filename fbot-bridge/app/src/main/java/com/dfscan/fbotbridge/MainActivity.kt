@@ -2559,16 +2559,10 @@ class MainActivity : Activity() {
             showFeedback("Bot đang chạy rồi — bấm Dừng trước")
             return
         }
-        try {
-            startActivity(
-                Intent().setClassName("com.garena.game.df", "com.epicgames.ue4.GameActivity")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        } catch (_: Exception) {}
         val engine = FlowEngine(svc)
         svc.engine = engine
         Thread {
-            val res = engine.runAllAccounts(this)
+            val res = engine.runAllAccounts(applicationContext)
             runOnUiThread { showFeedback("Kết quả: $res") }
         }.start()
         showFeedback("Đang chạy 1 lượt tất cả tài khoản đang bật...")

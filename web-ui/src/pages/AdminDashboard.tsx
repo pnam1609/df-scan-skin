@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Copy,
   Home,
@@ -27,7 +27,9 @@ import {
   formatShortTime,
   isDeviceOnline,
   StatusBadge,
+  ToastViewport,
   TogglePill,
+  type ToastItem,
 } from '../components/UiKit';
 
 type AdminTab = 'dashboard' | 'users';
@@ -49,7 +51,8 @@ export function AdminDashboard({
   const [filter, setFilter] = useState<AccFilter>('all');
   const [nowMs, setNowMs] = useState(Date.now());
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeq = useRef(0);
 
   // Modals
   const [newTokenModal, setNewTokenModal] = useState<{ title: string; deviceId: string; token: string } | null>(null);
@@ -68,10 +71,17 @@ export function AdminDashboard({
   const [editUserPw, setEditUserPw] = useState('');
   const [assigningAcc, setAssigningAcc] = useState<GameAccount | null>(null);
 
-  const flash = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 5000);
-  };
+  const dismissToast = useCallback((id: number) => {
+    setToasts((cur) => cur.filter((t) => t.id !== id));
+  }, []);
+
+  const flash = useCallback((message: string, variant: ToastItem['variant'] = 'info') => {
+    const id = ++toastSeq.current;
+    setToasts((cur) => [...cur.slice(-3), { id, message, variant }]);
+    window.setTimeout(() => {
+      setToasts((cur) => cur.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
 
   const loadAll = useCallback(async () => {
     try {
@@ -91,9 +101,9 @@ export function AdminDashboard({
         return devRes.devices[0]?.id ?? '';
       });
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Lỗi tải dữ liệu.');
+      flash(err instanceof Error ? err.message : 'Lỗi tải dữ liệu.', 'error');
     }
-  }, []);
+  }, [flash]);
 
   useEffect(() => {
     loadAll();
@@ -128,8 +138,12 @@ export function AdminDashboard({
     try {
       await api.toggleAccount(acc.id, next);
       await loadAll();
+      flash(
+        `${next ? 'Đã bật' : 'Đã tắt'} ${acc.display_name} — điện thoại sẽ tự đồng bộ.`,
+        'success'
+      );
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Thao tác thất bại.');
+      flash(err instanceof Error ? err.message : 'Thao tác thất bại.', 'error');
     } finally {
       setBusyKey(null);
     }
@@ -140,8 +154,9 @@ export function AdminDashboard({
     try {
       await api.resumeAccount(acc.id);
       await loadAll();
+      flash(`Đã gửi yêu cầu gỡ tạm tắt 4h cho ${acc.display_name}.`, 'success');
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Không gỡ được tạm tắt.');
+      flash(err instanceof Error ? err.message : 'Không gỡ được tạm tắt.', 'error');
     } finally {
       setBusyKey(null);
     }
@@ -153,9 +168,9 @@ export function AdminDashboard({
     try {
       await api.updateDeviceSettings(currentDevice.id, patch);
       await loadAll();
-      flash('Đã lưu cấu hình — điện thoại sẽ tự động áp dụng.');
+      flash('Đã lưu cấu hình — điện thoại sẽ tự động áp dụng.', 'success');
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Không lưu được cấu hình.');
+      flash(err instanceof Error ? err.message : 'Không lưu được cấu hình.', 'error');
     } finally {
       setBusyKey(null);
     }
@@ -167,9 +182,14 @@ export function AdminDashboard({
     try {
       await api.enqueueCommand(currentDevice.id, cmd);
       await loadAll();
-      flash(cmd === 'run_all' ? 'Đã gửi lệnh Chạy ngay tới thiết bị.' : 'Đã gửi lệnh Dừng & tắt tự động.');
+      flash(
+        cmd === 'run_all'
+          ? 'Đã gửi lệnh Chạy ngay tới thiết bị.'
+          : 'Đã gửi lệnh Dừng & tắt tự động.',
+        'success'
+      );
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Gửi lệnh thất bại.');
+      flash(err instanceof Error ? err.message : 'Gửi lệnh thất bại.', 'error');
     } finally {
       setBusyKey(null);
     }
@@ -189,7 +209,7 @@ export function AdminDashboard({
       });
       await loadAll();
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Tạo thiết bị thất bại.');
+      flash(err instanceof Error ? err.message : 'Tạo thiết bị thất bại.', 'error');
     }
   }
 
@@ -204,7 +224,7 @@ export function AdminDashboard({
       });
       await loadAll();
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Tạo lại token thất bại.');
+      flash(err instanceof Error ? err.message : 'Tạo lại token thất bại.', 'error');
     }
   }
 
@@ -215,9 +235,9 @@ export function AdminDashboard({
       setShowCreateUser(false);
       setNewUserForm({ username: '', display_name: '', password: '', role: 'member' });
       await loadAll();
-      flash('Đã tạo User Web thành công.');
+      flash('Đã tạo User Web thành công.', 'success');
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Tạo user thất bại.');
+      flash(err instanceof Error ? err.message : 'Tạo user thất bại.', 'error');
     }
   }
 
@@ -233,9 +253,9 @@ export function AdminDashboard({
       setEditingUser(null);
       setEditUserPw('');
       await loadAll();
-      flash('Đã cập nhật quyền / mật khẩu User.');
+      flash('Đã cập nhật quyền / mật khẩu User.', 'success');
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Cập nhật user thất bại.');
+      flash(err instanceof Error ? err.message : 'Cập nhật user thất bại.', 'error');
     }
   }
 
@@ -245,9 +265,9 @@ export function AdminDashboard({
       await api.assignAccountOwner(assigningAcc.id, ownerId);
       setAssigningAcc(null);
       await loadAll();
-      flash('Đã cập nhật chủ sở hữu tài khoản.');
+      flash('Đã cập nhật chủ sở hữu tài khoản.', 'success');
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Gán quyền thất bại.');
+      flash(err instanceof Error ? err.message : 'Gán quyền thất bại.', 'error');
     }
   }
 
@@ -376,15 +396,6 @@ export function AdminDashboard({
 
       {/* Main Workspace */}
       <main className="flex-1 p-4 sm:p-6">
-        {toast && (
-          <div className="mb-4 flex items-center justify-between rounded-xl border border-[#0EA5E9] bg-[#0C2D42] px-4 py-2.5 text-[12.5px] text-[#38BDF8]">
-            <span>{toast}</span>
-            <button type="button" onClick={() => setToast(null)} className="cursor-pointer">
-              <X size={15} />
-            </button>
-          </div>
-        )}
-
         {tab === 'dashboard' ? (
           <div className="space-y-5">
             {/* Header Row */}
@@ -522,60 +533,88 @@ export function AdminDashboard({
               </div>
             )}
 
-            {/* Accounts Filter Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-[15px] font-bold text-[#F1F5F9]">
-                  Tất cả tài khoản ({devAccounts.length})
-                </h2>
-                {(
-                  [
-                    ['all', `Tất cả (${devAccounts.length})`],
-                    ['active', `Bật (${activeList.length})`],
-                    ['paused', `Tạm 4h (${pausedList.length})`],
-                    ['disabled', `Tắt (${disabledList.length})`],
-                  ] as Array<[AccFilter, string]>
-                ).map(([k, lbl]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setFilter(k)}
-                    className={`cursor-pointer rounded-full border px-3 py-1 text-[11.5px] font-semibold transition ${
-                      filter === k
-                        ? 'border-[#0EA5E9] bg-[#0C2D42] text-[#38BDF8]'
-                        : 'border-[#243044] bg-[#131A26] text-[#94A3B8] hover:text-[#F1F5F9]'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-              <span className="inline-flex items-center gap-1 text-[11.5px] text-[#64748B]">
-                <Lock size={12} />
-                Thêm/sửa mật khẩu Garena trực tiếp trên app điện thoại
-              </span>
-            </div>
-
-            {/* 3-Column Account Cards Grid */}
-            {visibleAccounts.length === 0 ? (
-              <div className="rounded-2xl border border-[#243044] bg-[#131A26] p-8 text-center text-[13px] text-[#94A3B8]">
-                Chưa có tài khoản nào trong mục này. Mở app Fbot Bridge trên điện thoại, dán <code>Device Token</code> rồi bấm Lưu/Đồng bộ.
+            {/* Accounts Section */}
+            {devAccounts.length === 0 ? (
+              <div className="rounded-2xl border border-[#243044] bg-[#131A26] p-8 text-center">
+                <div className="mx-auto max-w-md space-y-3">
+                  <h2 className="text-[15px] font-bold text-[#F1F5F9]">
+                    {devices.length === 0
+                      ? 'Chưa kết nối thiết bị Android nào'
+                      : 'Thiết bị chưa đồng bộ tài khoản game nào'}
+                  </h2>
+                  <p className="text-[12.5px] text-[#94A3B8]">
+                    {devices.length === 0
+                      ? 'Tạo thiết bị đầu tiên để lấy Device Token, sau đó dán vào app Fbot Bridge (Cài đặt → Đồng bộ Website) để đồng bộ tài khoản và timer 4 lò.'
+                      : 'Mở app Fbot Bridge trên điện thoại, vào Cài đặt → Đồng bộ Website (Cloud), dán URL + Device Token rồi bấm Lưu & Sync ngay.'}
+                  </p>
+                  {devices.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddDevice(true)}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#10B981] px-4 py-2 text-[13px] font-bold text-[#0B0F17] hover:bg-[#34D399]"
+                    >
+                      <Plus size={15} />
+                      Thêm thiết bị đầu tiên
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {visibleAccounts.map((acc) => (
-                  <AccountCard
-                    key={acc.id}
-                    account={acc}
-                    nowMs={nowMs}
-                    busy={busyKey === acc.id}
-                    showOwnerRibbon
-                    onToggle={(next) => toggleAcc(acc, next)}
-                    onResume={() => resumeAcc(acc)}
-                    onAssignOwnerClick={() => setAssigningAcc(acc)}
-                  />
-                ))}
-              </div>
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-[15px] font-bold text-[#F1F5F9]">
+                      Tất cả tài khoản ({devAccounts.length})
+                    </h2>
+                    {(
+                      [
+                        ['all', `Tất cả (${devAccounts.length})`],
+                        ['active', `Bật (${activeList.length})`],
+                        ['paused', `Tạm 4h (${pausedList.length})`],
+                        ['disabled', `Tắt (${disabledList.length})`],
+                      ] as Array<[AccFilter, string]>
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setFilter(k)}
+                        className={`cursor-pointer rounded-full border px-3 py-1 text-[11.5px] font-semibold transition ${
+                          filter === k
+                            ? 'border-[#0EA5E9] bg-[#0C2D42] text-[#38BDF8]'
+                            : 'border-[#243044] bg-[#131A26] text-[#94A3B8] hover:text-[#F1F5F9]'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11.5px] text-[#64748B]">
+                    <Lock size={12} />
+                    Thêm/sửa mật khẩu Garena trực tiếp trên app điện thoại
+                  </span>
+                </div>
+
+                {visibleAccounts.length === 0 ? (
+                  <div className="rounded-2xl border border-[#243044] bg-[#131A26] p-8 text-center text-[13px] text-[#94A3B8]">
+                    Không có tài khoản nào trong bộ lọc này.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {visibleAccounts.map((acc) => (
+                      <AccountCard
+                        key={acc.id}
+                        account={acc}
+                        nowMs={nowMs}
+                        busy={busyKey === acc.id}
+                        showOwnerRibbon
+                        onToggle={(next) => toggleAcc(acc, next)}
+                        onResume={() => resumeAcc(acc)}
+                        onAssignOwnerClick={() => setAssigningAcc(acc)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
             )}
 
             {/* Sync Footer */}
@@ -600,114 +639,124 @@ export function AdminDashboard({
                   Quản lý cấu hình toàn cục và quyền truy cập từng tài khoản Web
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowCreateUser(true)}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#10B981] px-4 py-2 text-[13px] font-bold text-[#0B0F17] hover:bg-[#34D399]"
-              >
-                <Plus size={15} />
-                Tạo User Web
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {!currentDevice && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddDevice(true)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#0EA5E9] bg-[#0C2D42] px-4 py-2 text-[13px] font-bold text-[#38BDF8] hover:bg-[#103953]"
+                  >
+                    <Plus size={15} />
+                    Thêm thiết bị
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowCreateUser(true)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#10B981] px-4 py-2 text-[13px] font-bold text-[#0B0F17] hover:bg-[#34D399]"
+                >
+                  <Plus size={15} />
+                  Tạo User Web
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-              {/* Left: Device Config + Token */}
-              <div className="space-y-4 xl:col-span-5">
-                {currentDevice && (
-                  <>
-                    <div className="rounded-2xl border border-[#243044] bg-[#131A26] p-4 space-y-3">
-                      <h2 className="text-[15px] font-bold text-[#F1F5F9]">
-                        Cấu hình thiết bị · {currentDevice.name}
-                      </h2>
+            <div className={currentDevice ? 'grid grid-cols-1 gap-5 xl:grid-cols-12' : 'space-y-4'}>
+              {/* Left: Device Config + Token (hidden completely when no device exists) */}
+              {currentDevice && (
+                <div className="space-y-4 xl:col-span-5">
+                  <div className="rounded-2xl border border-[#243044] bg-[#131A26] p-4 space-y-3">
+                    <h2 className="text-[15px] font-bold text-[#F1F5F9]">
+                      Cấu hình thiết bị · {currentDevice.name}
+                    </h2>
 
-                      <SettingSwitchRow
-                        title="Tự động đúc đồ"
-                        sub="Đánh thức theo lịch nhóm lò"
-                        on={currentDevice.automation_enabled}
-                        onToggle={() =>
-                          updateSettings({ automation_enabled: !currentDevice.automation_enabled })
-                        }
-                      />
-                      <div className="h-px bg-[#243044]" />
-                      <SettingSwitchRow
-                        title="Auto bán giáp"
-                        sub="Tự bấm LIST sau khi nhận giáp"
-                        on={currentDevice.auto_sell}
-                        onToggle={() => updateSettings({ auto_sell: !currentDevice.auto_sell })}
-                      />
-                      <div className="h-px bg-[#243044]" />
-                      <SettingSwitchRow
-                        title="Scan skin & Báo cáo 21:00"
-                        sub={`Tài khoản: ${currentDevice.skin_account} · Tắt luôn báo cáo ngày`}
-                        on={currentDevice.skin_enabled}
-                        onToggle={() => updateSettings({ skin_enabled: !currentDevice.skin_enabled })}
-                      />
-                      <div className="h-px bg-[#243044]" />
-                      <SettingSwitchRow
-                        title="Tự thêm skin yêu thích"
-                        sub={
-                          currentDevice.skin_enabled
-                            ? 'Tự đánh dấu yêu thích các skin khớp ngưỡng'
-                            : 'Đang tắt theo công tắc Scan skin'
-                        }
-                        on={currentDevice.skin_enabled && currentDevice.skin_add_favorites}
-                        muted={!currentDevice.skin_enabled}
-                        onToggle={() => {
-                          if (!currentDevice.skin_enabled) return;
-                          updateSettings({ skin_add_favorites: !currentDevice.skin_add_favorites });
-                        }}
-                      />
-                      <div className="h-px bg-[#243044]" />
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <div className="text-[13px] font-semibold text-[#F1F5F9]">Gom lò thông minh</div>
-                          <div className="text-[11px] text-[#94A3B8]">
-                            Nhận + đúc các lò gần nhau trong 1 lượt
-                          </div>
+                    <SettingSwitchRow
+                      title="Tự động đúc đồ"
+                      sub="Đánh thức theo lịch nhóm lò"
+                      on={currentDevice.automation_enabled}
+                      onToggle={() =>
+                        updateSettings({ automation_enabled: !currentDevice.automation_enabled })
+                      }
+                    />
+                    <div className="h-px bg-[#243044]" />
+                    <SettingSwitchRow
+                      title="Auto bán giáp"
+                      sub="Tự bấm LIST sau khi nhận giáp"
+                      on={currentDevice.auto_sell}
+                      onToggle={() => updateSettings({ auto_sell: !currentDevice.auto_sell })}
+                    />
+                    <div className="h-px bg-[#243044]" />
+                    <SettingSwitchRow
+                      title="Scan skin & Báo cáo 21:00"
+                      sub={`Tài khoản: ${currentDevice.skin_account} · Tắt luôn báo cáo ngày`}
+                      on={currentDevice.skin_enabled}
+                      onToggle={() => updateSettings({ skin_enabled: !currentDevice.skin_enabled })}
+                    />
+                    <div className="h-px bg-[#243044]" />
+                    <SettingSwitchRow
+                      title="Tự thêm skin yêu thích"
+                      sub={
+                        currentDevice.skin_enabled
+                          ? 'Tự đánh dấu yêu thích các skin khớp ngưỡng'
+                          : 'Đang tắt theo công tắc Scan skin'
+                      }
+                      on={currentDevice.skin_enabled && currentDevice.skin_add_favorites}
+                      muted={!currentDevice.skin_enabled}
+                      onToggle={() => {
+                        if (!currentDevice.skin_enabled) return;
+                        updateSettings({ skin_add_favorites: !currentDevice.skin_add_favorites });
+                      }}
+                    />
+                    <div className="h-px bg-[#243044]" />
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[13px] font-semibold text-[#F1F5F9]">Gom lò thông minh</div>
+                        <div className="text-[11px] text-[#94A3B8]">
+                          Nhận + đúc các lò gần nhau trong 1 lượt
                         </div>
-                        <select
-                          value={currentDevice.group_window_min}
-                          onChange={(e) =>
-                            updateSettings({ group_window_min: Number(e.target.value) })
-                          }
-                          className="rounded-lg border border-[#243044] bg-[#1A2332] px-2.5 py-1 text-[12px] font-semibold text-[#F1F5F9] outline-none"
-                        >
-                          {[5, 10, 15, 20, 30, 45, 60].map((m) => (
-                            <option key={m} value={m}>
-                              {m} phút
-                            </option>
-                          ))}
-                        </select>
                       </div>
+                      <select
+                        value={currentDevice.group_window_min}
+                        onChange={(e) =>
+                          updateSettings({ group_window_min: Number(e.target.value) })
+                        }
+                        className="rounded-lg border border-[#243044] bg-[#1A2332] px-2.5 py-1 text-[12px] font-semibold text-[#F1F5F9] outline-none"
+                      >
+                        {[5, 10, 15, 20, 30, 45, 60].map((m) => (
+                          <option key={m} value={m}>
+                            {m} phút
+                          </option>
+                        ))}
+                      </select>
                     </div>
+                  </div>
 
-                    <div className="rounded-2xl border border-[#243044] bg-[#131A26] p-4 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-[14px] font-bold text-[#F1F5F9]">
-                          Kết nối API điện thoại (X-Device-Token)
-                        </h3>
-                        <button
-                          type="button"
-                          onClick={handleRotateToken}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#334155] bg-[#1A2332] px-2.5 py-1 text-[11px] font-semibold text-[#F1F5F9] hover:border-[#38BDF8]"
-                        >
-                          <KeyRound size={12} />
-                          Tạo lại token
-                        </button>
-                      </div>
-                      <div className="font-mono text-[12px] text-[#38BDF8]">
-                        Device ID: {currentDevice.id} · Token: {currentDevice.token_hint}
-                      </div>
-                      <p className="text-[11px] text-[#64748B]">
-                        Nhập URL website này cùng Device Token vào tab Cài đặt → Đồng bộ Website trên app Android (hoặc dùng <code>scripts/Sync-Cloud.ps1</code>).
-                      </p>
+                  <div className="rounded-2xl border border-[#243044] bg-[#131A26] p-4 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-[14px] font-bold text-[#F1F5F9]">
+                        Kết nối API điện thoại (X-Device-Token)
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={handleRotateToken}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#334155] bg-[#1A2332] px-2.5 py-1 text-[11px] font-semibold text-[#F1F5F9] hover:border-[#38BDF8]"
+                      >
+                        <KeyRound size={12} />
+                        Tạo lại token
+                      </button>
                     </div>
-                  </>
-                )}
-              </div>
+                    <div className="font-mono text-[12px] text-[#38BDF8]">
+                      Device ID: {currentDevice.id} · Token: {currentDevice.token_hint}
+                    </div>
+                    <p className="text-[11px] text-[#64748B]">
+                      Nhập URL website này cùng Device Token vào tab Cài đặt → Đồng bộ Website trên app Android (hoặc dùng <code>scripts/Sync-Cloud.ps1</code>).
+                    </p>
+                  </div>
+                </div>
+              )}
 
-              {/* Right: Users Table + Audit Logs */}
-              <div className="space-y-4 xl:col-span-7">
+              {/* Right: Users Table + Audit Logs (expands full width when no device exists) */}
+              <div className={currentDevice ? 'space-y-4 xl:col-span-7' : 'space-y-4'}>
                 <div className="rounded-2xl border border-[#243044] bg-[#131A26] p-4 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <h2 className="text-[15px] font-bold text-[#F1F5F9]">
@@ -844,7 +893,7 @@ export function AdminDashboard({
               type="button"
               onClick={() => {
                 navigator.clipboard?.writeText(newTokenModal.token);
-                flash('Đã sao chép Device Token.');
+                flash('Đã sao chép Device Token.', 'success');
               }}
               className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#10B981] py-2.5 text-[13px] font-bold text-[#0B0F17]"
             >
@@ -985,6 +1034,8 @@ export function AdminDashboard({
           </div>
         </Modal>
       )}
+
+      <ToastViewport toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
